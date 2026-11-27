@@ -78,8 +78,8 @@ const DESTINATION_PLACES: DestinationPlace[] = [
 ];
 
 const MOCK_CITY_CARDS = [
-  { title: 'Hà Nội · Phố Cổ', emoji: '🏛️', rating: '4.9 · 3 ngày 2 đêm', backgroundColor: 'rgba(15, 76, 92, 0.1)' },
-  { title: 'Đà Nẵng · Cầu Vàng', emoji: '🌊', rating: '4.9 · 4 ngày 3 đêm', backgroundColor: 'rgba(139,92,246,0.2)' },
+  { title: 'Hà Nội · Hồ Gươm', emoji: '🏛️', rating: '4.9 · 3 ngày 2 đêm', backgroundColor: 'rgba(15, 76, 92, 0.1)' },
+  { title: 'Đà Nẵng · Cầu Rồng', emoji: '🌊', rating: '4.9 · 4 ngày 3 đêm', backgroundColor: 'rgba(139,92,246,0.2)' },
   { title: 'Phú Quốc · Bãi Sao', emoji: '🌴', rating: '4.8 · 4 ngày 3 đêm', backgroundColor: 'rgba(12,119,176,0.14)' },
   { title: 'Đà Lạt · Hồ Xuân Hương', emoji: '🌸', rating: '4.9 · 3 ngày 2 đêm', backgroundColor: 'rgba(236,72,153,0.12)' },
 ];
