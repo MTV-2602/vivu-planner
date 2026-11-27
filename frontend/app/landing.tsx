@@ -42,8 +42,9 @@ const TESTIMONIALS = [
 const NAV_ITEMS = [
   { id: 0, label: 'Cách dùng' },
   { id: 1, label: 'Hidden Gems' },
-  { id: 2, label: 'Bảng giá' },
-  { id: 3, label: 'Đánh giá' },
+  { id: 2, label: 'Bản đồ & Lịch trình' },
+  { id: 3, label: 'Bảng giá' },
+  { id: 4, label: 'Đánh giá' },
 ];
 
 const DESTINATION_PLACES = [
@@ -101,6 +102,7 @@ export default function Landing() {
 
   const [howItWorksSectionY, setHowItWorksSectionY] = useState(0);
   const [hiddenGemsSectionY, setHiddenGemsSectionY] = useState(0);
+  const [mapItinerarySectionY, setMapItinerarySectionY] = useState(0);
   const [pricingSectionY, setPricingSectionY] = useState(0);
   const [testimonialsSectionY, setTestimonialsSectionY] = useState(0);
 
@@ -152,8 +154,9 @@ export default function Landing() {
       const sections = [
         { id: 0, y: howItWorksSectionY },
         { id: 1, y: hiddenGemsSectionY },
-        { id: 2, y: pricingSectionY },
-        { id: 3, y: testimonialsSectionY },
+        { id: 2, y: mapItinerarySectionY },
+        { id: 3, y: pricingSectionY },
+        { id: 4, y: testimonialsSectionY },
       ];
       const activeSection = sections.filter((section) => section.y > 0 && scrollPos >= section.y).pop();
       const newIndex = activeSection?.id ?? -1;
@@ -163,7 +166,7 @@ export default function Landing() {
     return () => {
       scrollY.removeListener(listenerId);
     };
-  }, [howItWorksSectionY, hiddenGemsSectionY, pricingSectionY, testimonialsSectionY]);
+  }, [howItWorksSectionY, hiddenGemsSectionY, mapItinerarySectionY, pricingSectionY, testimonialsSectionY]);
 
   const { session, isAdmin, signOut } = useAuth();
   const isLoggedIn = !!session;
@@ -349,13 +352,14 @@ export default function Landing() {
           </Text>
         </Pressable>
 
-        {isWeb && !isMobile && (
-          <View style={{ position: 'relative', flexDirection: 'row', gap: 28, alignItems: 'center', paddingVertical: 4 }}>
+        {isWeb && width >= 900 && (
+          <View style={{ position: 'relative', flexDirection: 'row', gap: width < 1100 ? 14 : 28, alignItems: 'center', paddingVertical: 4 }}>
             {NAV_ITEMS.map((item) => {
               const isActive = activeNavIndex === item.id;
               const targetY = [
                 howItWorksSectionY,
                 hiddenGemsSectionY,
+                mapItinerarySectionY,
                 pricingSectionY,
                 testimonialsSectionY,
               ][item.id];
@@ -387,7 +391,7 @@ export default function Landing() {
                 >
                   <Text style={{
                     fontFamily: isActive ? F.bold : F.semiBold,
-                    fontSize: 14,
+                    fontSize: width < 1100 ? 12 : 14,
                     color: isActive ? T.accent : T.textMuted,
                     ...(isWeb ? { userSelect: 'none', WebkitUserSelect: 'none' } as any : {}),
                   }}>
@@ -666,6 +670,7 @@ export default function Landing() {
                       backgroundColor: 'rgba(8, 34, 43, 0.38)',
                       borderWidth: 1,
                       borderColor: 'rgba(255, 255, 255, 0.32)',
+                      overflow: 'hidden',
                       ...(isWeb ? { backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any : {}),
                     }}>
                       <Text style={{
@@ -680,15 +685,15 @@ export default function Landing() {
                         Khám phá 19 điểm đến
                       </Text>
                       <ScrollView
+                        horizontal
                         nestedScrollEnabled
-                        showsVerticalScrollIndicator={false}
-                        style={{ maxHeight: isMobile ? 160 : 120 }}
+                        showsHorizontalScrollIndicator
+                        style={{ width: '100%' }}
                         contentContainerStyle={{
                           flexDirection: 'row',
-                          flexWrap: 'wrap',
-                          justifyContent: 'center',
+                          alignItems: 'center',
                           gap: 8,
-                          paddingBottom: 2,
+                          paddingRight: 4,
                         }}
                       >
                         {DESTINATION_PLACES.map((place) => (
@@ -699,9 +704,9 @@ export default function Landing() {
                               paddingHorizontal: 12,
                               paddingVertical: 8,
                               borderRadius: 100,
-                              backgroundColor: 'rgba(255,255,255,0.16)',
+                              backgroundColor: 'rgba(255,255,255,0.28)',
                               borderWidth: 1,
-                              borderColor: 'rgba(255,255,255,0.3)',
+                              borderColor: 'rgba(255,255,255,0.5)',
                               opacity: pressed ? 0.72 : 1,
                               ...(isWeb ? { cursor: 'pointer' } as any : {}),
                             }]}
@@ -748,9 +753,6 @@ export default function Landing() {
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                         <Text style={{ fontFamily: F.loraBold, fontSize: 18, color: T.text }}>vivu</Text>
                         <View style={{ flexDirection: 'row', gap: 6 }}>
-                          <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: 'rgba(15, 76, 92, 0.15)', borderWidth: 1, borderColor: T.cardBorder }}>
-                            <Text style={{ fontFamily: F.bold, fontSize: 11, color: T.text }}>🤖 AI Chat</Text>
-                          </View>
                           {!isMobile && (
                             <>
                               <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: T.statsBg }}>
@@ -940,7 +942,7 @@ export default function Landing() {
           paddingHorizontal: px,
           paddingVertical: isMobile ? 48 : 72,
           backgroundColor: isDarkMode ? '#050507' : '#FFFFFF',
-        }}>
+        }} onLayout={(e) => setMapItinerarySectionY(e.nativeEvent.layout.y)}>
           <Reveal>
             <TripWorkspaceSplitView />
           </Reveal>
