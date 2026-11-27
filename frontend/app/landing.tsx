@@ -721,7 +721,6 @@ export default function Landing() {
                           >
                             <View style={{
                               height: 104,
-                              marginBottom: 8,
                               borderRadius: 10,
                               overflow: 'hidden',
                               alignItems: 'center',
@@ -741,10 +740,25 @@ export default function Landing() {
                                   </Text>
                                 </View>
                               )}
+                              <Text
+                                numberOfLines={2}
+                                style={{
+                                  position: 'absolute',
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 6,
+                                  backgroundColor: 'rgba(0,0,0,0.58)',
+                                  fontFamily: F.semiBold,
+                                  fontSize: 12,
+                                  lineHeight: 17,
+                                  color: '#FFFFFF',
+                                }}
+                              >
+                                {place.name}
+                              </Text>
                             </View>
-                            <Text numberOfLines={2} style={{ fontFamily: F.semiBold, fontSize: 12, lineHeight: 17, color: '#FFFFFF', minHeight: 34 }}>
-                              {place.name}
-                            </Text>
                           </Pressable>
                         ))}
                       </ScrollView>
