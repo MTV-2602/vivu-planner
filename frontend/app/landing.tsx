@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, Pressable, Platform, Animated, useWindowDimensions, ImageBackground, ScrollView } from 'react-native';
+import type { ImageSourcePropType } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Compass, MapPin, Check, Lock,
+  Compass, MapPin, ImagePlus, Check, Lock,
   ArrowRight, CalendarDays, Wallet, Star, ChevronUp, Sun, Moon,
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
@@ -47,26 +48,28 @@ const NAV_ITEMS = [
   { id: 4, label: 'Đánh giá' },
 ];
 
-const DESTINATION_PLACES = [
-  'An Giang - Phú Quốc',
-  'Bình Định (cũ) - Quy Nhơn',
-  'Bình Thuận (cũ) - Mũi Né/ Phan Thiết',
-  'Bình Thuận (cũ) - Phan Thiết, Phú Quý',
-  'Đà Nẵng - Hội An',
-  'Đắk Lắk',
-  'Hà Nội',
-  'Hồ Chí Minh',
-  'Huế',
-  'Khánh Hòa - Nha Trang, Bình Hưng',
-  'Lâm Đồng - Đà Lạt',
-  'Lào Cai - Sa Pa',
-  'Ninh Bình',
-  'Ninh Thuận (cũ) - Vĩnh Hy',
-  'Phú Yên (cũ)',
-  'Quảng Ngãi - Lý Son',
-  'Sơn La - Mộc Châu',
-  'Tuyên Quang - Hà Giang (cũ)',
-  'Vũng Tàu (cũ)',
+type DestinationPlace = { name: string; image?: ImageSourcePropType };
+
+const DESTINATION_PLACES: DestinationPlace[] = [
+  { name: 'An Giang - Phú Quốc' },
+  { name: 'Bình Định (cũ) - Quy Nhơn' },
+  { name: 'Bình Thuận (cũ) - Mũi Né/ Phan Thiết' },
+  { name: 'Bình Thuận (cũ) - Phan Thiết, Phú Quý' },
+  { name: 'Đà Nẵng - Hội An' },
+  { name: 'Đắk Lắk' },
+  { name: 'Hà Nội' },
+  { name: 'Hồ Chí Minh' },
+  { name: 'Huế' },
+  { name: 'Khánh Hòa - Nha Trang, Bình Hưng' },
+  { name: 'Lâm Đồng - Đà Lạt' },
+  { name: 'Lào Cai - Sa Pa' },
+  { name: 'Ninh Bình' },
+  { name: 'Ninh Thuận (cũ) - Vĩnh Hy' },
+  { name: 'Phú Yên (cũ)' },
+  { name: 'Quảng Ngãi - Lý Son' },
+  { name: 'Sơn La - Mộc Châu' },
+  { name: 'Tuyên Quang - Hà Giang (cũ)' },
+  { name: 'Vũng Tàu (cũ)' },
 ];
 
 const MOCK_CITY_CARDS = [
@@ -698,21 +701,44 @@ export default function Landing() {
                       >
                         {DESTINATION_PLACES.map((place) => (
                           <Pressable
-                            key={place}
-                            onPress={() => handleStartTrip(place)}
+                            key={place.name}
+                            onPress={() => handleStartTrip(place.name)}
                             style={({ pressed }) => [{
-                              paddingHorizontal: 12,
-                              paddingVertical: 8,
-                              borderRadius: 100,
-                              backgroundColor: 'rgba(255,255,255,0.28)',
+                              width: 188,
+                              padding: 8,
+                              borderRadius: 16,
+                              backgroundColor: 'rgba(255,255,255,0.2)',
                               borderWidth: 1,
-                              borderColor: 'rgba(255,255,255,0.5)',
-                              opacity: pressed ? 0.72 : 1,
+                              borderColor: 'rgba(255,255,255,0.42)',
+                              opacity: pressed ? 0.78 : 1,
                               ...(isWeb ? { cursor: 'pointer' } as any : {}),
                             }]}
                           >
-                            <Text style={{ fontFamily: F.semiBold, fontSize: 12, color: '#FFFFFF' }}>
-                              {place}
+                            <View style={{
+                              height: 104,
+                              marginBottom: 8,
+                              borderRadius: 10,
+                              overflow: 'hidden',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              backgroundColor: 'rgba(255,255,255,0.12)',
+                              borderWidth: place.image ? 0 : 1,
+                              borderColor: 'rgba(255,255,255,0.5)',
+                              borderStyle: place.image ? 'solid' : 'dashed',
+                            }}>
+                              {place.image ? (
+                                <ImageBackground source={place.image} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+                              ) : (
+                                <View style={{ alignItems: 'center', gap: 6 }}>
+                                  <ImagePlus size={22} color="rgba(255,255,255,0.9)" />
+                                  <Text style={{ fontFamily: F.regular, fontSize: 11, color: 'rgba(255,255,255,0.9)' }}>
+                                    Chèn ảnh
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text numberOfLines={2} style={{ fontFamily: F.semiBold, fontSize: 12, lineHeight: 17, color: '#FFFFFF', minHeight: 34 }}>
+                              {place.name}
                             </Text>
                           </Pressable>
                         ))}
