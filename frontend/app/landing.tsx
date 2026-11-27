@@ -3,8 +3,8 @@ import { View, Text, Pressable, Platform, Animated, useWindowDimensions, ImageBa
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Compass, Sparkles, AlertTriangle, MapPin, ShieldAlert, Check, Lock,
-  ArrowRight, CalendarDays, Wallet, Star, ChevronUp, ChevronDown, Sun, Moon,
+  Compass, MapPin, Check, Lock,
+  ArrowRight, CalendarDays, Wallet, Star, ChevronUp, Sun, Moon,
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
@@ -28,16 +28,9 @@ const F = {
 };
 
 const STEPS = [
-  { num: '01', icon: <MapPin size={20} color={BRAND_COLORS.primary} />, title: 'Chọn điểm đến', desc: 'Chọn thành phố mục tiêu và địa điểm khởi hành từ 11 thành phố được hỗ trợ.', dark: false },
-  { num: '02', icon: <CalendarDays size={20} color={BRAND_COLORS.primary} />, title: 'Ngày đi & Người đi', desc: 'Xác định ngày xuất phát, số ngày, số lượng và loại người đi cùng.', dark: false },
-  { num: '03', icon: <Wallet size={20} color={BRAND_COLORS.primary} />, title: 'Ngân sách & Sở thích', desc: 'Khai báo mức ngân sách, phong cách du lịch và lưu ý sức khỏe nếu có.', dark: false },
-  { num: '04', icon: <Sparkles size={20} color="#fff" />, title: 'AI tạo lịch trình', desc: 'Gemini AI tổng hợp thời tiết, địa điểm thật từ Google Places và sinh hành trình hoàn chỉnh.', dark: true },
-];
-
-const FEATURES = [
-  { num: '01', icon: <Sparkles size={22} color={BRAND_COLORS.primary} />, iconBg: `${BRAND_COLORS.primary}15`, title: 'AI sinh lịch trình thật', desc: 'Gemini AI phân tích thời tiết dự báo, sở thích cá nhân, sức khỏe và ngân sách để tạo hành trình tối ưu nhất cho bạn.', tag: 'Powered by Gemini' },
-  { num: '02', icon: <MapPin size={22} color={BRAND_COLORS.primary} />, iconBg: `${BRAND_COLORS.primary}15`, title: 'Dữ liệu địa điểm thực', desc: 'Không gợi ý địa điểm bịa đặt. Chỗ nghỉ, quán ăn, điểm check-in đều được lấy trực tiếp từ Google Places API.', tag: 'Google Places API' },
-  { num: '03', icon: <ShieldAlert size={22} color={BRAND_COLORS.danger} />, iconBg: 'rgba(178,59,59,0.08)', title: 'Thích ứng khi có sự cố', desc: 'Trễ chuyến bay? Trời đổ bão? Bấm báo sự cố, AI lập tức tính toán lại toàn bộ lịch trình phù hợp tức thì.', tag: 'Disruption AI' },
+  { num: '01', icon: <MapPin size={20} color={BRAND_COLORS.primary} />, title: 'Chọn điểm đến', desc: 'Chọn điểm đến và địa điểm khởi hành phù hợp cho chuyến đi.' },
+  { num: '02', icon: <CalendarDays size={20} color={BRAND_COLORS.primary} />, title: 'Ngày đi & Người đi', desc: 'Xác định ngày xuất phát, số ngày, số lượng và loại người đi cùng.' },
+  { num: '03', icon: <Wallet size={20} color={BRAND_COLORS.primary} />, title: 'Ngân sách', desc: 'Xác định ngân sách phù hợp cho chuyến đi.' },
 ];
 
 const TESTIMONIALS = [
@@ -47,7 +40,10 @@ const TESTIMONIALS = [
 ];
 
 const NAV_ITEMS = [
+  { id: 0, label: 'Cách dùng' },
+  { id: 1, label: 'Hidden Gems' },
   { id: 2, label: 'Bảng giá' },
+  { id: 3, label: 'Đánh giá' },
 ];
 
 const DESTINATION_PLACES = [
@@ -70,6 +66,13 @@ const DESTINATION_PLACES = [
   'Sơn La - Mộc Châu',
   'Tuyên Quang - Hà Giang (cũ)',
   'Vũng Tàu (cũ)',
+];
+
+const MOCK_CITY_CARDS = [
+  { title: 'Hà Nội · Phố Cổ', emoji: '🏛️', rating: '4.9 · 3 ngày 2 đêm', backgroundColor: 'rgba(15, 76, 92, 0.1)' },
+  { title: 'Đà Nẵng · Cầu Vàng', emoji: '🌊', rating: '4.9 · 4 ngày 3 đêm', backgroundColor: 'rgba(139,92,246,0.2)' },
+  { title: 'Phú Quốc · Bãi Sao', emoji: '🌴', rating: '4.8 · 4 ngày 3 đêm', backgroundColor: 'rgba(12,119,176,0.14)' },
+  { title: 'Đà Lạt · Hồ Xuân Hương', emoji: '🌸', rating: '4.9 · 3 ngày 2 đêm', backgroundColor: 'rgba(236,72,153,0.12)' },
 ];
 
 export default function Landing() {
@@ -96,11 +99,12 @@ export default function Landing() {
     extrapolate: 'clamp',
   });
 
-  const [featuresSectionY, setFeaturesSectionY] = useState(0);
   const [howItWorksSectionY, setHowItWorksSectionY] = useState(0);
+  const [hiddenGemsSectionY, setHiddenGemsSectionY] = useState(0);
   const [pricingSectionY, setPricingSectionY] = useState(0);
+  const [testimonialsSectionY, setTestimonialsSectionY] = useState(0);
 
-  const [activeNavIndex, setActiveNavIndex] = useState<number>(2);
+  const [activeNavIndex, setActiveNavIndex] = useState<number>(-1);
   const underlineLeft = useRef(new Animated.Value(0)).current;
   const underlineWidth = useRef(new Animated.Value(0)).current;
   const [navLayouts, setNavLayouts] = useState<Record<number, { x: number; width: number }>>({});
@@ -145,14 +149,21 @@ export default function Landing() {
   useEffect(() => {
     const listenerId = scrollY.addListener(({ value }) => {
       const scrollPos = value + 250;
-      const newIndex = pricingSectionY > 0 && scrollPos >= pricingSectionY ? 2 : -1;
+      const sections = [
+        { id: 0, y: howItWorksSectionY },
+        { id: 1, y: hiddenGemsSectionY },
+        { id: 2, y: pricingSectionY },
+        { id: 3, y: testimonialsSectionY },
+      ];
+      const activeSection = sections.filter((section) => section.y > 0 && scrollPos >= section.y).pop();
+      const newIndex = activeSection?.id ?? -1;
       setActiveNavIndex((prev) => (prev !== newIndex ? newIndex : prev));
     });
 
     return () => {
       scrollY.removeListener(listenerId);
     };
-  }, [howItWorksSectionY, featuresSectionY, pricingSectionY]);
+  }, [howItWorksSectionY, hiddenGemsSectionY, pricingSectionY, testimonialsSectionY]);
 
   const { session, isAdmin, signOut } = useAuth();
   const isLoggedIn = !!session;
@@ -176,7 +187,6 @@ export default function Landing() {
   }, [plansData]);
   const [scrolled, setScrolled] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [showDestinationMenu, setShowDestinationMenu] = useState(false);
 
   const handleStartTrip = (destinationOrPrompt?: string, isPrompt = false) => {
     if (isAdmin) {
@@ -256,9 +266,6 @@ export default function Landing() {
     howItWorksBg: isDarkMode
       ? 'radial-gradient(ellipse at 15% 10%, rgba(56, 189, 248, 0.1) 0%, #0A0A0C 90%)'
       : 'linear-gradient(180deg, #F0F6F8 0%, #FFFFFF 100%)',
-    featuresBg: isDarkMode
-      ? 'radial-gradient(ellipse at 88% 50%, rgba(56, 189, 248, 0.14) 0%, #0A0A0C 90%)'
-      : 'linear-gradient(180deg, #FFFFFF 0%, #F4F8FA 100%)',
     pricingBg: isDarkMode
       ? 'radial-gradient(ellipse at 50% 20%, rgba(56, 189, 248, 0.09) 0%, #08080A 90%)'
       : 'linear-gradient(180deg, #F4F8FA 0%, #FFFFFF 100%)',
@@ -280,22 +287,20 @@ export default function Landing() {
     <View style={{
       flexDirection: 'row', gap: 16, alignItems: 'flex-start',
       padding: 22, borderRadius: 16,
-      backgroundColor: step.dark
-        ? (isDarkMode ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 76, 92, 0.12)')
-        : T.cardBg,
+      backgroundColor: T.cardBg,
       borderWidth: 1,
-      borderColor: step.dark ? T.accent : T.cardBorder,
+      borderColor: T.cardBorder,
       ...(isWeb ? { backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any : {}),
     }}>
       <View style={{
         width: 46, height: 46, borderRadius: 13,
-        backgroundColor: step.dark ? (isDarkMode ? 'rgba(12, 119, 176, 0.2)' : 'rgba(12, 119, 176, 0.2)') : (isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15, 76, 92, 0.1)'),
+        backgroundColor: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15, 76, 92, 0.1)',
         alignItems: 'center', justifyContent: 'center', flexShrink: 0,
       }}>
-        {step.dark ? <Sparkles size={20} color={T.accent} /> : step.icon}
+        {step.icon}
       </View>
       <View style={{ flex: 1, gap: 5 }}>
-        <Text style={{ fontFamily: F.semiBold, fontSize: 10, letterSpacing: 1.2, color: step.dark ? T.accent : T.textSoft }}>
+        <Text style={{ fontFamily: F.semiBold, fontSize: 10, letterSpacing: 1.2, color: T.textSoft }}>
           BƯỚC {step.num}
         </Text>
         <Text style={{ fontFamily: F.bold, fontSize: 15, color: T.text }}>
@@ -348,7 +353,12 @@ export default function Landing() {
           <View style={{ position: 'relative', flexDirection: 'row', gap: 28, alignItems: 'center', paddingVertical: 4 }}>
             {NAV_ITEMS.map((item) => {
               const isActive = activeNavIndex === item.id;
-              const targetY = item.id === 0 ? howItWorksSectionY : item.id === 1 ? featuresSectionY : pricingSectionY;
+              const targetY = [
+                howItWorksSectionY,
+                hiddenGemsSectionY,
+                pricingSectionY,
+                testimonialsSectionY,
+              ][item.id];
               return (
                 <Pressable
                   key={item.id}
@@ -616,14 +626,14 @@ export default function Landing() {
                 </Reveal>
               </Animated.View>
 
-              {/* Primary action and destination menu */}
+              {/* Primary action and destination list */}
               <Animated.View style={{ transform: [{ translateY: ctaY }], width: '100%', marginTop: 12, alignItems: 'center', zIndex: 30 }}>
                 <Reveal delay={220}>
-                  <View style={{ width: isMobile ? '100%' : 420, maxWidth: 420, position: 'relative', alignItems: 'center', zIndex: 30 }}>
+                  <View style={{ width: '100%', alignItems: 'center' }}>
                     <Pressable
                       onPress={() => handleStartTrip()}
                       style={({ pressed }) => [{
-                        width: '100%',
+                        width: isMobile ? '100%' : 420,
                         flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -647,82 +657,62 @@ export default function Landing() {
                       </Text>
                     </Pressable>
 
-                    <Pressable
-                      onPress={() => setShowDestinationMenu((prev) => !prev)}
-                      style={({ pressed }) => [{
-                        marginTop: 12,
-                        minWidth: isMobile ? 220 : 250,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 14,
-                        paddingHorizontal: 18,
-                        paddingVertical: 12,
-                        borderRadius: 100,
-                        backgroundColor: 'rgba(255, 255, 255, 0.18)',
-                        borderWidth: 1,
-                        borderColor: 'rgba(255, 255, 255, 0.38)',
-                        opacity: pressed ? 0.82 : 1,
-                        ...(isWeb ? { backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)', cursor: 'pointer' } as any : {}),
-                      }]}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <MapPin size={16} color="#FFFFFF" />
-                        <Text style={{ fontFamily: F.semiBold, fontSize: 13, color: '#FFFFFF' }}>
-                          Chọn địa điểm
-                        </Text>
-                      </View>
-                      {showDestinationMenu
-                        ? <ChevronUp size={16} color="#FFFFFF" />
-                        : <ChevronDown size={16} color="#FFFFFF" />}
-                    </Pressable>
-
-                    {showDestinationMenu && (
-                      <View style={{
-                        position: 'absolute',
-                        top: 118,
-                        width: isMobile ? '100%' : 420,
-                        maxHeight: 300,
-                        borderRadius: 16,
-                        backgroundColor: isDarkMode ? '#0A0A0C' : '#FFFFFF',
-                        borderWidth: 1,
-                        borderColor: isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,76,92,0.14)',
-                        overflow: 'hidden',
-                        shadowColor: '#000',
-                        shadowOffset: { width: 0, height: 12 },
-                        shadowOpacity: 0.22,
-                        shadowRadius: 24,
-                        elevation: 12,
-                        zIndex: 40,
+                    <View style={{
+                      width: '100%',
+                      maxWidth: 840,
+                      marginTop: 18,
+                      padding: isMobile ? 12 : 16,
+                      borderRadius: 20,
+                      backgroundColor: 'rgba(8, 34, 43, 0.38)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(255, 255, 255, 0.32)',
+                      ...(isWeb ? { backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any : {}),
+                    }}>
+                      <Text style={{
+                        marginBottom: 10,
+                        fontFamily: F.semiBold,
+                        fontSize: 11,
+                        color: 'rgba(255,255,255,0.82)',
+                        letterSpacing: 0.8,
+                        textAlign: 'center',
+                        textTransform: 'uppercase',
                       }}>
-                        <ScrollView
-                          nestedScrollEnabled
-                          showsVerticalScrollIndicator={false}
-                          style={{ maxHeight: 300 }}
-                          contentContainerStyle={{ paddingVertical: 8 }}
-                        >
-                          {DESTINATION_PLACES.map((place) => (
-                            <Pressable
-                              key={place}
-                              onPress={() => {
-                                setShowDestinationMenu(false);
-                                handleStartTrip(place);
-                              }}
-                              style={({ pressed }) => [{
-                                paddingHorizontal: 16,
-                                paddingVertical: 12,
-                                backgroundColor: pressed ? (isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15,76,92,0.08)') : 'transparent',
-                                ...(isWeb ? { cursor: 'pointer' } as any : {}),
-                              }]}
-                            >
-                              <Text style={{ fontFamily: F.semiBold, fontSize: 13, color: isDarkMode ? '#FFFFFF' : BRAND_COLORS.text }}>
-                                {place}
-                              </Text>
-                            </Pressable>
-                          ))}
-                        </ScrollView>
-                      </View>
-                    )}
+                        Khám phá 19 điểm đến
+                      </Text>
+                      <ScrollView
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator={false}
+                        style={{ maxHeight: isMobile ? 160 : 120 }}
+                        contentContainerStyle={{
+                          flexDirection: 'row',
+                          flexWrap: 'wrap',
+                          justifyContent: 'center',
+                          gap: 8,
+                          paddingBottom: 2,
+                        }}
+                      >
+                        {DESTINATION_PLACES.map((place) => (
+                          <Pressable
+                            key={place}
+                            onPress={() => handleStartTrip(place)}
+                            style={({ pressed }) => [{
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: 100,
+                              backgroundColor: 'rgba(255,255,255,0.16)',
+                              borderWidth: 1,
+                              borderColor: 'rgba(255,255,255,0.3)',
+                              opacity: pressed ? 0.72 : 1,
+                              ...(isWeb ? { cursor: 'pointer' } as any : {}),
+                            }]}
+                          >
+                            <Text style={{ fontFamily: F.semiBold, fontSize: 12, color: '#FFFFFF' }}>
+                              {place}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
                   </View>
                 </Reveal>
               </Animated.View>
@@ -790,59 +780,42 @@ export default function Landing() {
                     </View>
 
                     {/* Tablet Main App View */}
-                    <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: 18, alignItems: 'stretch' }}>
-                      
-                      {/* Left: AI Companion Orb Box */}
-                      <View style={{
-                        flex: 1, padding: 24, borderRadius: 20,
-                        backgroundColor: T.cardBg,
-                        borderWidth: 1, borderColor: T.cardBorder,
-                        justifyContent: 'center', gap: 14, alignItems: 'flex-start',
-                      }}>
-                        <View style={{
-                          width: 56, height: 56, borderRadius: 28,
-                          backgroundColor: 'rgba(12, 119, 176, 0.2)',
-                          alignItems: 'center', justifyContent: 'center',
-                          borderWidth: 2, borderColor: T.accent,
-                          shadowColor: T.accent, shadowRadius: 16, shadowOpacity: 0.4,
-                        }}>
-                          <Sparkles size={24} color={T.accent} />
+                    <View style={{ flex: 1 }}>
+                      {isMobile ? (
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={{ gap: 12 }}
+                        >
+                          {MOCK_CITY_CARDS.map((city) => (
+                            <View key={city.title} style={{
+                              width: 210, borderRadius: 16, backgroundColor: T.cardBg,
+                              borderWidth: 0.5, borderColor: T.cardBorder, padding: 14, gap: 10,
+                            }}>
+                              <View style={{ height: 110, borderRadius: 12, backgroundColor: city.backgroundColor, alignItems: 'center', justifyContent: 'center' }}>
+                                <Text style={{ fontSize: 32 }}>{city.emoji}</Text>
+                              </View>
+                              <Text style={{ fontFamily: F.bold, fontSize: 13, color: T.text }}>{city.title}</Text>
+                              <Text style={{ fontFamily: F.regular, fontSize: 11, color: T.textMuted }}>⭐ {city.rating}</Text>
+                            </View>
+                          ))}
+                        </ScrollView>
+                      ) : (
+                        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'stretch' }}>
+                          {MOCK_CITY_CARDS.map((city) => (
+                            <View key={city.title} style={{
+                              flex: 1, minWidth: 0, borderRadius: 16, backgroundColor: T.cardBg,
+                              borderWidth: 0.5, borderColor: T.cardBorder, padding: 14, gap: 10,
+                            }}>
+                              <View style={{ height: 110, borderRadius: 12, backgroundColor: city.backgroundColor, alignItems: 'center', justifyContent: 'center' }}>
+                                <Text style={{ fontSize: 32 }}>{city.emoji}</Text>
+                              </View>
+                              <Text style={{ fontFamily: F.bold, fontSize: 13, color: T.text }}>{city.title}</Text>
+                              <Text style={{ fontFamily: F.regular, fontSize: 11, color: T.textMuted }}>⭐ {city.rating}</Text>
+                            </View>
+                          ))}
                         </View>
-                        <Text style={{ fontFamily: F.loraBold, fontSize: 18, color: T.text, lineHeight: 26 }}>
-                          Xin chào! Tôi là Trợ lý ViVu AI đồng hành cùng chuyến đi của bạn.
-                        </Text>
-                        <Text style={{ fontFamily: F.regular, fontSize: 13, color: T.textMuted, lineHeight: 20 }}>
-                          Chỉ cần chọn ngày & ngân sách, AI sẽ lập tức thiết kế lịch trình hoàn chỉnh từ thời tiết đến địa điểm thực tế.
-                        </Text>
-                      </View>
-
-                      {/* Right: Place Recommendation Cards */}
-                      <View style={{ flex: isMobile ? undefined : 1.2, flexDirection: 'row', gap: 12 }}>
-                        {/* Place 1 */}
-                        <View style={{
-                          flex: 1, borderRadius: 16, backgroundColor: T.cardBg,
-                          borderWidth: 0.5, borderColor: T.cardBorder, padding: 14, gap: 10,
-                        }}>
-                          <View style={{ height: 110, borderRadius: 12, backgroundColor: 'rgba(15, 76, 92, 0.1)', alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ fontSize: 32 }}>🏛️</Text>
-                          </View>
-                          <Text style={{ fontFamily: F.bold, fontSize: 13, color: T.text }}>Hà Nội · Phố Cổ</Text>
-                          <Text style={{ fontFamily: F.regular, fontSize: 11, color: T.textMuted }}>⭐ 4.9 · 3 ngày 2 đêm</Text>
-                        </View>
-
-                        {/* Place 2 */}
-                        <View style={{
-                          flex: 1, borderRadius: 16, backgroundColor: T.cardBg,
-                          borderWidth: 0.5, borderColor: T.cardBorder, padding: 14, gap: 10,
-                        }}>
-                          <View style={{ height: 110, borderRadius: 12, backgroundColor: 'rgba(139,92,246,0.2)', alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ fontSize: 32 }}>🌊</Text>
-                          </View>
-                          <Text style={{ fontFamily: F.bold, fontSize: 13, color: T.text }}>Đà Nẵng · Cầu Vàng</Text>
-                          <Text style={{ fontFamily: F.regular, fontSize: 11, color: T.textMuted }}>⭐ 4.9 · 4 ngày 3 đêm</Text>
-                        </View>
-                      </View>
-
+                      )}
                     </View>
                   </View>
                 </View>
@@ -855,10 +828,8 @@ export default function Landing() {
         {/* ── STATS BAR ──────────────────────────────────────────────────────── */}
         {(() => {
           const stats = [
-            { num: '11', label: 'Thành phố\nhỗ trợ' },
-            { num: '4', label: 'Bước tạo\nlịch trình' },
+            { num: '19+', label: 'Điểm đến\nhỗ trợ' },
             { num: '100%', label: 'Địa điểm\ncó thật' },
-            { num: '24/7', label: 'AI thích ứng\nsự cố' },
           ];
           return (
             <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: T.statsBorder, backgroundColor: T.statsBg }}>
@@ -867,7 +838,7 @@ export default function Landing() {
                   <View
                     key={i}
                     style={{
-                      width: isMobile ? '50%' : '25%',
+                      width: '50%',
                       paddingVertical: isMobile ? 24 : 36,
                       paddingHorizontal: 8,
                       alignItems: 'center',
@@ -915,7 +886,7 @@ export default function Landing() {
             </Reveal>
             <Reveal delay={80}>
               <Text style={{ fontFamily: F.loraBold, fontSize: isMobile ? 28 : 38, lineHeight: isMobile ? 38 : 50, color: T.text }}>
-                4 bước đơn giản,{'\n'}lịch trình hoàn hảo
+                Các bước đơn giản,{'\n'}lịch trình hoàn hảo
               </Text>
             </Reveal>
             <Reveal delay={140}>
@@ -953,76 +924,12 @@ export default function Landing() {
           )}
         </View>
 
-        {/* ── FEATURES ──────────────────────────────────────────────────────── */}
-        <View
-          style={{
-            paddingHorizontal: px, paddingVertical: isMobile ? 56 : 80, gap: isMobile ? 32 : 52,
-            backgroundColor: T.bg,
-            ...(isWeb ? {
-              background: T.featuresBg,
-            } as any : {}),
-          }}
-          onLayout={(e) => setFeaturesSectionY(e.nativeEvent.layout.y)}
-        >
-          <View style={{ gap: 14 }}>
-            <Reveal>
-              <View style={{
-                alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100,
-                backgroundColor: isDarkMode ? 'rgba(56, 189, 248, 0.12)' : 'rgba(15, 76, 92, 0.12)',
-                borderWidth: 1, borderColor: isDarkMode ? 'rgba(56, 189, 248, 0.3)' : 'rgba(15, 76, 92, 0.25)',
-              }}>
-                <Text style={{ fontFamily: F.semiBold, fontSize: 11, color: T.accent, letterSpacing: 0.8, textTransform: 'uppercase' }}>
-                  Tính năng
-                </Text>
-              </View>
-            </Reveal>
-            <Reveal delay={80}>
-              <Text style={{ fontFamily: F.loraBold, fontSize: isMobile ? 28 : 38, lineHeight: isMobile ? 38 : 50, color: T.text }}>
-                Giải quyết mọi nỗi lo{'\n'}khi xê dịch
-              </Text>
-            </Reveal>
-            <Reveal delay={140}>
-              <Text style={{ fontFamily: F.regular, fontSize: 14, lineHeight: 24, color: T.textMuted, maxWidth: 460 }}>
-                Được thiết kế xoay quanh nhu cầu thực tế của du khách Việt Nam, xử lý cả phát sinh ngoài ý muốn.
-              </Text>
-            </Reveal>
-          </View>
-
-          <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: 16 }}>
-            {FEATURES.map((feat, i) => (
-              <Reveal key={i} delay={i * 100} style={isMobile ? undefined : { flex: 1 }}>
-                <View style={{
-                  flex: isMobile ? undefined : 1,
-                  backgroundColor: T.cardBg, borderWidth: 1, borderColor: T.cardBorder,
-                  borderRadius: 20, padding: 28, gap: 16,
-                  shadowColor: T.cardShadow, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.1, shadowRadius: 12,
-                  ...(isWeb ? { backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any : {}),
-                }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Text style={{ fontFamily: F.regular, fontSize: 11, color: T.textSoft }}>{feat.num}</Text>
-                    <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: isDarkMode ? 'rgba(56, 189, 248, 0.15)' : 'rgba(12, 119, 176, 0.12)' }}>
-                      <Text style={{ fontFamily: F.regular, fontSize: 9.5, color: T.accent, letterSpacing: 0.3 }}>
-                        {feat.tag}
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={{ width: 50, height: 50, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 76, 92, 0.1)' }}>
-                    {feat.icon}
-                  </View>
-                  <Text style={{ fontFamily: F.bold, fontSize: 17, lineHeight: 24, color: T.text }}>{feat.title}</Text>
-                  <Text style={{ fontFamily: F.regular, fontSize: 13, lineHeight: 22, color: T.textMuted }}>{feat.desc}</Text>
-                </View>
-              </Reveal>
-            ))}
-          </View>
-        </View>
-
         {/* ── LOCALIZED BENTO GRID SECTION (KHO ĐỊA ĐIỂM NGÁCH) ─────────────── */}
         <View style={{
           paddingHorizontal: px,
           paddingVertical: isMobile ? 48 : 72,
           backgroundColor: isDarkMode ? '#0A0A0C' : '#F9FAFB',
-        }}>
+        }} onLayout={(e) => setHiddenGemsSectionY(e.nativeEvent.layout.y)}>
           <Reveal>
             <LocalizedBentoGrid />
           </Reveal>
@@ -1183,7 +1090,7 @@ export default function Landing() {
           ...(isWeb ? {
             background: T.testimonialsBg,
           } as any : {}),
-        }}>
+        }} onLayout={(e) => setTestimonialsSectionY(e.nativeEvent.layout.y)}>
           <View style={{ gap: 14 }}>
             <Reveal>
               <View style={{ alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: isDarkMode ? 'rgba(56, 189, 248, 0.12)' : 'rgba(15, 76, 92, 0.12)', borderWidth: 1, borderColor: isDarkMode ? 'rgba(56, 189, 248, 0.3)' : 'rgba(15, 76, 92, 0.25)' }}>
