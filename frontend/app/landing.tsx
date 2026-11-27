@@ -57,9 +57,9 @@ const destinationImageSource = (objectPath: string): ImageSourcePropType => ({
 
 const DESTINATION_PLACES: DestinationPlace[] = [
   { name: 'An Giang - Phú Quốc', image: destinationImageSource('destinations/an-giang-phu-quoc.jpg') },
-  { name: 'Bình Định (cũ) - Quy Nhơn', image: destinationImageSource('destinations/binh-dinh-cu-quy-nhon.jpg') },
-  { name: 'Bình Thuận (cũ) - Mũi Né/ Phan Thiết', image: destinationImageSource('destinations/binh-thuan-mui-ne-phan-thiet.jpg') },
-  { name: 'Bình Thuận (cũ) - Phan Thiết, Phú Quý', image: destinationImageSource('destinations/binh-thuan-phan-thiet-phu-quy.jpg') },
+  { name: 'Bình Định - Quy Nhơn', image: destinationImageSource('destinations/binh-dinh-cu-quy-nhon.jpg') },
+  { name: 'Bình Thuận - Mũi Né/ Phan Thiết', image: destinationImageSource('destinations/binh-thuan-mui-ne-phan-thiet.jpg') },
+  { name: 'Bình Thuận - Phan Thiết, Phú Quý', image: destinationImageSource('destinations/binh-thuan-phan-thiet-phu-quy.jpg') },
   { name: 'Đà Nẵng - Hội An', image: destinationImageSource('destinations/da-nang-hoi-an.jpg') },
   { name: 'Đắk Lắk', image: destinationImageSource('destinations/dak-lak.jpg') },
   { name: 'Hà Nội', image: destinationImageSource('destinations/ha-noi.jpg') },
@@ -69,12 +69,12 @@ const DESTINATION_PLACES: DestinationPlace[] = [
   { name: 'Lâm Đồng - Đà Lạt', image: destinationImageSource('destinations/lam-dong-da-lat.jpg') },
   { name: 'Lào Cai - Sa Pa', image: destinationImageSource('destinations/lao-cai-sa-pa.jpg') },
   { name: 'Ninh Bình', image: destinationImageSource('destinations/ninh-binh.avif') },
-  { name: 'Ninh Thuận (cũ) - Vĩnh Hy', image: destinationImageSource('destinations/ninh-thuan-vinh-hy.jpg') },
-  { name: 'Phú Yên (cũ)', image: destinationImageSource('destinations/phu-yen-cu.jpg') },
+  { name: 'Ninh Thuận - Vĩnh Hy', image: destinationImageSource('destinations/ninh-thuan-vinh-hy.jpg') },
+  { name: 'Phú Yên', image: destinationImageSource('destinations/phu-yen-cu.jpg') },
   { name: 'Quảng Ngãi - Lý Son', image: destinationImageSource('destinations/quang-ngai-ly-son.jpg') },
   { name: 'Sơn La - Mộc Châu', image: destinationImageSource('destinations/son-la-moc-chau.jpg') },
-  { name: 'Tuyên Quang - Hà Giang (cũ)', image: destinationImageSource('destinations/tuyen-quang-ha-giang-cu.jpg') },
-  { name: 'Vũng Tàu (cũ)', image: destinationImageSource('destinations/vung-tau-cu.jpg') },
+  { name: 'Tuyên Quang - Hà Giang', image: destinationImageSource('destinations/tuyen-quang-ha-giang-cu.jpg') },
+  { name: 'Vũng Tàu', image: destinationImageSource('destinations/vung-tau-cu.jpg') },
 ];
 
 const MOCK_CITY_CARDS = [
@@ -754,6 +754,7 @@ export default function Landing() {
                                   fontSize: 12,
                                   lineHeight: 17,
                                   color: '#FFFFFF',
+                                  textAlign: 'center',
                                 }}
                               >
                                 {place.name}
