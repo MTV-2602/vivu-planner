@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { View, Text, Pressable, Platform, Animated, useWindowDimensions, TextInput, ImageBackground, ScrollView } from 'react-native';
+import { View, Text, Pressable, Platform, Animated, useWindowDimensions, ImageBackground, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Compass, Sparkles, AlertTriangle, MapPin, ShieldAlert, Check, Lock,
-  ArrowRight, CalendarDays, Wallet, Star, ChevronUp, Search, Sun, Moon,
+  ArrowRight, CalendarDays, Wallet, Star, ChevronUp, ChevronDown, Sun, Moon,
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
@@ -12,10 +12,9 @@ import { useRealtimeChannel } from '../lib/realtime';
 import { useAuth } from '../hooks/useAuth';
 import { normalizePlans, describePlan, getPlanBadge, getPlanDescription, formatVND } from '../lib/plans';
 import Reveal from '../components/Reveal';
-import HeroAISearch from '../components/HeroAISearch';
 import LocalizedBentoGrid from '../components/LocalizedBentoGrid';
 import TripWorkspaceSplitView from '../components/TripWorkspaceSplitView';
-import { BRAND_COLORS, VIETNAMESE_CITIES, APP_ROUTES } from '../constants';
+import { BRAND_COLORS, APP_ROUTES } from '../constants';
 
 const isWeb = Platform.OS === 'web';
 
@@ -26,13 +25,6 @@ const F = {
   semiBold: 'BeVietnamPro_600SemiBold' as const,
   bold: 'BeVietnamPro_700Bold' as const,
   xbold: 'BeVietnamPro_800ExtraBold' as const,
-};
-
-const CITY_EMOJIS: Record<string, string> = {
-  'Hà Nội': '🏛️', 'Đà Nẵng': '🌊', 'TP. Hồ Chí Minh': '🌆',
-  'Hội An': '🏮', 'Huế': '👑', 'Nha Trang': '🏖️',
-  'Đà Lạt': '🌸', 'Phú Quốc': '🌴', 'Sa Pa': '⛰️',
-  'Ninh Bình': '🗺️', 'Vũng Tàu': '⛵',
 };
 
 const STEPS = [
@@ -55,10 +47,29 @@ const TESTIMONIALS = [
 ];
 
 const NAV_ITEMS = [
-  { id: 0, label: 'Cách dùng' },
-  { id: 1, label: 'Tính năng' },
   { id: 2, label: 'Bảng giá' },
-  { id: 3, label: 'Hỗ trợ' },
+];
+
+const DESTINATION_PLACES = [
+  'An Giang - Phú Quốc',
+  'Bình Định (cũ) - Quy Nhơn',
+  'Bình Thuận (cũ) - Mũi Né/ Phan Thiết',
+  'Bình Thuận (cũ) - Phan Thiết, Phú Quý',
+  'Đà Nẵng - Hội An',
+  'Đắk Lắk',
+  'Hà Nội',
+  'Hồ Chí Minh',
+  'Huế',
+  'Khánh Hòa - Nha Trang, Bình Hưng',
+  'Lâm Đồng - Đà Lạt',
+  'Lào Cai - Sa Pa',
+  'Ninh Bình',
+  'Ninh Thuận (cũ) - Vĩnh Hy',
+  'Phú Yên (cũ)',
+  'Quảng Ngãi - Lý Son',
+  'Sơn La - Mộc Châu',
+  'Tuyên Quang - Hà Giang (cũ)',
+  'Vũng Tàu (cũ)',
 ];
 
 export default function Landing() {
@@ -75,10 +86,8 @@ export default function Landing() {
     outputRange: [0, isWeb ? out : 0],
     extrapolate: 'clamp',
   });
-  const badgeY    = P(-50);
   const titleY    = P(-38);
   const subtitleY = P(-28);
-  const citiesY   = P(-20);
   const ctaY      = P(-14);
   const cardY     = P(-8);
   const heroAlpha = scrollY.interpolate({
@@ -91,7 +100,7 @@ export default function Landing() {
   const [howItWorksSectionY, setHowItWorksSectionY] = useState(0);
   const [pricingSectionY, setPricingSectionY] = useState(0);
 
-  const [activeNavIndex, setActiveNavIndex] = useState<number>(0);
+  const [activeNavIndex, setActiveNavIndex] = useState<number>(2);
   const underlineLeft = useRef(new Animated.Value(0)).current;
   const underlineWidth = useRef(new Animated.Value(0)).current;
   const [navLayouts, setNavLayouts] = useState<Record<number, { x: number; width: number }>>({});
@@ -136,16 +145,7 @@ export default function Landing() {
   useEffect(() => {
     const listenerId = scrollY.addListener(({ value }) => {
       const scrollPos = value + 250;
-      let newIndex = 0;
-      if (pricingSectionY > 0 && scrollPos >= pricingSectionY) {
-        newIndex = 2;
-      } else if (featuresSectionY > 0 && scrollPos >= featuresSectionY) {
-        newIndex = 1;
-      } else if (howItWorksSectionY > 0 && scrollPos >= howItWorksSectionY) {
-        newIndex = 0;
-      } else {
-        newIndex = 0;
-      }
+      const newIndex = pricingSectionY > 0 && scrollPos >= pricingSectionY ? 2 : -1;
       setActiveNavIndex((prev) => (prev !== newIndex ? newIndex : prev));
     });
 
@@ -176,7 +176,7 @@ export default function Landing() {
   }, [plansData]);
   const [scrolled, setScrolled] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [quickDestination, setQuickDestination] = useState('');
+  const [showDestinationMenu, setShowDestinationMenu] = useState(false);
 
   const handleStartTrip = (destinationOrPrompt?: string, isPrompt = false) => {
     if (isAdmin) {
@@ -192,10 +192,6 @@ export default function Landing() {
     } else {
       router.push(`${APP_ROUTES.SIGN_UP}${query}` as any);
     }
-  };
-
-  const handleQuickSearchSubmit = () => {
-    handleStartTrip(quickDestination);
   };
 
   const handleSignOut = async () => {
@@ -581,24 +577,6 @@ export default function Landing() {
             {/* Center Content Container */}
             <View style={{ width: '100%', maxWidth: 840, alignItems: 'center', gap: isMobile ? 20 : 26, zIndex: 10 }}>
 
-              {/* Pill Badge */}
-              <Animated.View style={{ transform: [{ translateY: badgeY }] }}>
-                <Reveal delay={0}>
-                  <View style={{
-                    flexDirection: 'row', alignItems: 'center', gap: 8,
-                    paddingHorizontal: 18, paddingVertical: 9, borderRadius: 100,
-                    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-                    borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.4)',
-                    ...(isWeb ? { backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any : {}),
-                  }}>
-                    <Sparkles size={14} color="#38BDF8" />
-                    <Text style={{ fontFamily: F.semiBold, fontSize: 12, color: '#FFFFFF', letterSpacing: 0.5 }}>
-                      ✨ AI-Powered Travel Planning & Booking
-                    </Text>
-                  </View>
-                </Reveal>
-              </Animated.View>
-
               {/* Main Headline */}
               <Animated.View style={{ transform: [{ translateY: titleY }], width: '100%' }}>
                 <Reveal delay={80}>
@@ -613,8 +591,7 @@ export default function Landing() {
                       textShadow: '0 4px 20px rgba(0, 0, 0, 0.4)',
                     } as any : {}),
                   }}>
-                    Lập kế hoạch du lịch Việt Nam{'\n'}
-                    thông minh cùng AI
+                    Lập kế hoạch du lịch Việt Nam với kho dữ liệu du lịch và bộ công cụ
                   </Text>
                 </Reveal>
               </Animated.View>
@@ -639,52 +616,114 @@ export default function Landing() {
                 </Reveal>
               </Animated.View>
 
-              {/* Dribbble Standalone Interactive Component: HeroAISearch */}
-              <Animated.View style={{ transform: [{ translateY: ctaY }], width: '100%', marginTop: 12 }}>
+              {/* Primary action and destination menu */}
+              <Animated.View style={{ transform: [{ translateY: ctaY }], width: '100%', marginTop: 12, alignItems: 'center', zIndex: 30 }}>
                 <Reveal delay={220}>
-                  <HeroAISearch onGenerate={(prompt) => handleStartTrip(prompt, true)} />
-                </Reveal>
-              </Animated.View>
+                  <View style={{ width: isMobile ? '100%' : 420, maxWidth: 420, position: 'relative', alignItems: 'center', zIndex: 30 }}>
+                    <Pressable
+                      onPress={() => handleStartTrip()}
+                      style={({ pressed }) => [{
+                        width: '100%',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 10,
+                        paddingVertical: 16,
+                        borderRadius: 100,
+                        backgroundColor: '#FFFFFF',
+                        opacity: pressed ? 0.88 : 1,
+                        transform: [{ scale: pressed ? 0.98 : 1 }],
+                        shadowColor: '#000',
+                        shadowOffset: { width: 0, height: 10 },
+                        shadowOpacity: 0.16,
+                        shadowRadius: 20,
+                        elevation: 8,
+                        ...(isWeb ? { cursor: 'pointer', transition: 'all 0.2s ease' } as any : {}),
+                      }]}
+                    >
+                      <CalendarDays size={19} color={BRAND_COLORS.primary} />
+                      <Text style={{ fontFamily: F.bold, fontSize: 16, color: BRAND_COLORS.primary }}>
+                        Lập Lịch Ngay
+                      </Text>
+                    </Pressable>
 
-              {/* Quick Destination Chips: Thanh cuộn ngang mượt mà trên di động */}
-              <Animated.View style={{ transform: [{ translateY: citiesY }], width: '100%', marginTop: 8 }}>
-                <Reveal delay={280}>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 8,
-                      paddingHorizontal: isMobile ? 16 : 0,
-                      justifyContent: isMobile ? 'flex-start' : 'center',
-                      minWidth: isMobile ? undefined : '100%',
-                    }}
-                  >
-                    {VIETNAMESE_CITIES.map((city) => (
-                      <Pressable
-                        key={city}
-                        onPress={() => handleStartTrip(city)}
-                        style={({ pressed }) => [{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 6,
-                          paddingHorizontal: 14,
-                          paddingVertical: 8,
-                          borderRadius: 100,
-                          backgroundColor: 'rgba(255, 255, 255, 0.22)',
-                          borderWidth: 1,
-                          borderColor: 'rgba(255, 255, 255, 0.35)',
-                          opacity: pressed ? 0.75 : 1,
-                          transform: [{ scale: pressed ? 0.95 : 1 }],
-                          ...(isWeb ? { backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)', cursor: 'pointer' } as any : {}),
-                        }]}
-                      >
-                        <Text style={{ fontSize: 13, lineHeight: 16 }}>{CITY_EMOJIS[city]}</Text>
-                        <Text style={{ fontFamily: F.semiBold, fontSize: 12.5, color: '#FFFFFF', lineHeight: 16 }}>{city}</Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
+                    <Pressable
+                      onPress={() => setShowDestinationMenu((prev) => !prev)}
+                      style={({ pressed }) => [{
+                        marginTop: 12,
+                        minWidth: isMobile ? 220 : 250,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 14,
+                        paddingHorizontal: 18,
+                        paddingVertical: 12,
+                        borderRadius: 100,
+                        backgroundColor: 'rgba(255, 255, 255, 0.18)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(255, 255, 255, 0.38)',
+                        opacity: pressed ? 0.82 : 1,
+                        ...(isWeb ? { backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)', cursor: 'pointer' } as any : {}),
+                      }]}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <MapPin size={16} color="#FFFFFF" />
+                        <Text style={{ fontFamily: F.semiBold, fontSize: 13, color: '#FFFFFF' }}>
+                          Chọn địa điểm
+                        </Text>
+                      </View>
+                      {showDestinationMenu
+                        ? <ChevronUp size={16} color="#FFFFFF" />
+                        : <ChevronDown size={16} color="#FFFFFF" />}
+                    </Pressable>
+
+                    {showDestinationMenu && (
+                      <View style={{
+                        position: 'absolute',
+                        top: 118,
+                        width: isMobile ? '100%' : 420,
+                        maxHeight: 300,
+                        borderRadius: 16,
+                        backgroundColor: isDarkMode ? '#0A0A0C' : '#FFFFFF',
+                        borderWidth: 1,
+                        borderColor: isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,76,92,0.14)',
+                        overflow: 'hidden',
+                        shadowColor: '#000',
+                        shadowOffset: { width: 0, height: 12 },
+                        shadowOpacity: 0.22,
+                        shadowRadius: 24,
+                        elevation: 12,
+                        zIndex: 40,
+                      }}>
+                        <ScrollView
+                          nestedScrollEnabled
+                          showsVerticalScrollIndicator={false}
+                          style={{ maxHeight: 300 }}
+                          contentContainerStyle={{ paddingVertical: 8 }}
+                        >
+                          {DESTINATION_PLACES.map((place) => (
+                            <Pressable
+                              key={place}
+                              onPress={() => {
+                                setShowDestinationMenu(false);
+                                handleStartTrip(place);
+                              }}
+                              style={({ pressed }) => [{
+                                paddingHorizontal: 16,
+                                paddingVertical: 12,
+                                backgroundColor: pressed ? (isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15,76,92,0.08)') : 'transparent',
+                                ...(isWeb ? { cursor: 'pointer' } as any : {}),
+                              }]}
+                            >
+                              <Text style={{ fontFamily: F.semiBold, fontSize: 13, color: isDarkMode ? '#FFFFFF' : BRAND_COLORS.text }}>
+                                {place}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </ScrollView>
+                      </View>
+                    )}
+                  </View>
                 </Reveal>
               </Animated.View>
 
@@ -1273,13 +1312,6 @@ export default function Landing() {
               </Text>
             </View>
 
-            {!isMobile && (
-              <View style={{ flexDirection: 'row', gap: 24, alignItems: 'center' }}>
-                {['Tính năng', 'Cách dùng', 'Thành phố hỗ trợ'].map((l) => (
-                  <Text key={l} style={{ fontFamily: F.semiBold, fontSize: 13, color: 'rgba(255, 255, 255, 0.8)' }}>{l}</Text>
-                ))}
-              </View>
-            )}
           </View>
 
           <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.12)', paddingTop: 20 }}>
