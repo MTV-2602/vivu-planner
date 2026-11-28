@@ -538,7 +538,12 @@ describe('Calendar save regression', () => {
     const originals = { from: supabaseAdmin.from, rpc: supabaseAdmin.rpc };
     try {
       (supabaseAdmin as any).rpc = () => { throw new Error('Calendar must never consume credits'); };
-      for (const [preferences, editor] of [[{ is_ai_pro: true, ai_tier: 'pro', pro_credit_consumed: true }, false], [{ ai_tier: 'pro', pro_credit_consumed: true }, false], [{ is_ai_pro: true, pro_credit_consumed: true }, true]] as const) {
+      const cases = [
+        { preferences: { is_ai_pro: true, ai_tier: 'pro', pro_credit_consumed: true }, editor: false, startHour: 9, startMinute: 17, startTime: '09:17:00', endTime: '10:17:00' },
+        { preferences: { ai_tier: 'pro', pro_credit_consumed: true }, editor: false, startHour: 0, startMinute: 0, startTime: '00:00:00', endTime: '01:00:00' },
+        { preferences: { is_ai_pro: true, pro_credit_consumed: true }, editor: true, startHour: 23, startMinute: 0, startTime: '23:00:00', endTime: '24:00:00' },
+      ];
+      for (const { preferences, editor, startHour, startMinute, startTime, endTime } of cases) {
         const writes: any[] = [];
         (supabaseAdmin as any).from = (table: string) => {
           assert.notEqual(table, 'profiles', 'Remaining wallet must not gate an already paid trip');
@@ -558,12 +563,12 @@ describe('Calendar save regression', () => {
           };
           return query;
         };
-        const response = await executeAppRequest(createMockApp(), { method: 'PUT', url: '/trips/paid-trip/sync-calendar', user: { id: 'owner', role: 'user', pro_credits: 0, monthly_credits: 0 }, body: { events: [{ id: 'item-1', dayNumber: 1, startHour: 10, durationMinutes: 60, cost: 25000 }] } });
+        const response = await executeAppRequest(createMockApp(), { method: 'PUT', url: '/trips/paid-trip/sync-calendar', user: { id: 'owner', role: 'user', pro_credits: 0, monthly_credits: 0 }, body: { events: [{ id: 'item-1', dayNumber: 1, startHour, startMinute, durationMinutes: 60, cost: 25000 }] } });
         assert.equal(response.status, 200);
         assert.equal(response.data.success, true);
         assert.equal(writes[0].table, 'itinerary_items');
-        assert.equal(writes[0].value.start_time, '10:00:00');
-        assert.equal(writes[0].value.end_time, '11:00:00');
+        assert.equal(writes[0].value.start_time, startTime);
+        assert.equal(writes[0].value.end_time, endTime);
       }
     } finally { supabaseAdmin.from = originals.from; supabaseAdmin.rpc = originals.rpc; }
   });

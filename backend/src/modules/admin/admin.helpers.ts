@@ -27,6 +27,27 @@ export function formatVNLocalDate(date: Date | string | number): string {
   }).format(d);
 }
 
+export function getRegistrationDateBounds(from: unknown, to: unknown) {
+  const parseDay = (value: unknown) => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const utcDay = new Date(`${value}T00:00:00Z`);
+    if (!Number.isFinite(utcDay.getTime()) || utcDay.toISOString().slice(0, 10) !== value || value.startsWith('0000-')) {
+      return null;
+    }
+    return new Date(`${value}T00:00:00+07:00`).getTime();
+  };
+
+  const start = parseDay(from);
+  const end = parseDay(to);
+  if (start === null || end === null || (start !== undefined && end !== undefined && start > end)) return null;
+
+  return {
+    start: start === undefined ? undefined : new Date(start).toISOString(),
+    endExclusive: end === undefined ? undefined : new Date(end + 86_400_000).toISOString(),
+  };
+}
+
 /**
  * Định dạng YYYY-MM theo múi giờ Việt Nam (Asia/Ho_Chi_Minh)
  */

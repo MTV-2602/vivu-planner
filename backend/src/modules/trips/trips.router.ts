@@ -3788,15 +3788,15 @@ router.put('/:id/sync-calendar', requireAuth, async (req: any, res: Response) =>
       const dayId = dayMap.get(Number(ev.dayNumber));
       if (!dayId) return null;
 
-      const startH = Number(ev.startHour) || 8;
+      const startH = Number(ev.startHour ?? 8);
       const startM = Number(ev.startMinute) || 0;
       const dur = Number(ev.durationMinutes) || 90;
-      const endTotalM = startH * 60 + startM + dur;
+      const endTotalM = Math.min(24 * 60, startH * 60 + startM + dur);
       const endH = Math.floor(endTotalM / 60);
       const endM = endTotalM % 60;
 
       const startTimeStr = `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}:00`;
-      const endTimeStr = `${String(Math.min(23, endH)).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`;
+      const endTimeStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`;
 
       const existingMatch = (ev.id && existingItemMap.get(ev.id)) ||
         (ev.placeId && existingItems.find((it: any) => it.google_place_id === ev.placeId));

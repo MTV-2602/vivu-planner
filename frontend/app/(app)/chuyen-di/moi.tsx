@@ -27,6 +27,7 @@ import LiveBudgetBar from '../../../components/cart/LiveBudgetBar';
 import CuratedMap, { getCityCenterCoords } from '../../../components/map/CuratedMap';
 import GoogleMapsRoutePlanner, { RouteWaypoint } from '../../../components/map/GoogleMapsRoutePlanner';
 import GoogleCalendarWorkspace, { CalendarEventItem, StandbyPlaceItem, CalendarDeltaAction } from '../../../components/workspace/GoogleCalendarWorkspace';
+import { getCalendarTimeRange } from '../../../lib/calendarTime';
 import { PlaceItem, isProLocalPlace } from '../../../components/map/PlacePopup';
 import { getCuratedPlacesForCity } from '../../../constants/curatedPlaces';
 import {
@@ -1826,6 +1827,9 @@ export default function TripWizard() {
       startHour: it.startHour,
       startMinute: it.startMinute,
       durationMinutes: it.durationMinutes,
+      ...(mode === 'manual' && it.day_number > 0 && it.startHour !== undefined
+        ? getCalendarTimeRange(it.startHour, it.startMinute ?? 0, it.durationMinutes ?? 90)
+        : {}),
     }));
 
     if (mode === 'ai_auto') {

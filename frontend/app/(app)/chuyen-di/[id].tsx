@@ -941,7 +941,7 @@ export default function TripDetail() {
           lng: it.location_lng,
           cost: costVal,
           dayNumber: day.day_number,
-          startHour: Math.max(6, Math.min(23, startH)),
+          startHour: Math.max(0, Math.min(23, startH)),
           startMinute: startM,
           durationMinutes: dur,
           notes: it.description || '',

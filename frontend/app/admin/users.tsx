@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { View, Text, ScrollView, Platform } from 'react-native';
 import {
   Users,
   UserCheck,
@@ -35,7 +35,6 @@ import {
   Pagination,
   useAdminToast,
   formatVND,
-  formatDate,
 } from '../../components/admin/ui';
 import {
   useAdminUsers,
@@ -49,6 +48,44 @@ import {
 import { clearCache } from '../../lib/cache';
 import { cancelTripReminder } from '../../lib/notifications';
 
+const registrationDateFormatter = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
+});
+
+function formatRegistrationDate(value: string) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? registrationDateFormatter.format(date) : '—';
+}
+
+function isDateFieldValid(value: string) {
+  if (!value) return true;
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function RegistrationDateInput({ label, value, onChange }: {
+  label: string; value: string; onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={label}>
+      {Platform.OS === 'web' ? (
+        <input
+          type="date"
+          aria-label={label}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          style={{ boxSizing: 'border-box', width: '100%', background: '#fff', color: BRAND_COLORS.text,
+            border: `1px solid ${BRAND_COLORS.line}`, borderRadius: 10, padding: '7px 10px', font: 'inherit', fontSize: 13 }}
+        />
+      ) : (
+        <Input accessibilityLabel={label} placeholder="YYYY-MM-DD" value={value} onChangeText={onChange} maxLength={10} />
+      )}
+    </Field>
+  );
+}
+
 export default function AdminUsersPage() {
   const { user: currentUser } = useAuth();
   const { showToast } = useAdminToast();
@@ -56,13 +93,18 @@ export default function AdminUsersPage() {
   // Filters & Pagination
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('all');
+  const [dateDraft, setDateDraft] = useState({ from: '', to: '' });
+  const [registrationDates, setRegistrationDates] = useState(dateDraft);
+  const [dateError, setDateError] = useState('');
   const [page, setPage] = useState(1);
   const limit = 20;
 
   // Query users
-  const { data, isLoading, isFetching, refetch } = useAdminUsers({
+  const { data, isLoading, isFetching, isError, refetch } = useAdminUsers({
     search: searchTerm,
     filter: filterType,
+    createdFrom: registrationDates.from,
+    createdTo: registrationDates.to,
     page,
     limit,
   });
@@ -71,6 +113,21 @@ export default function AdminUsersPage() {
   const summary = data?.summary;
   const totalPages = data?.totalPages || 1;
   const totalItems = data?.total || 0;
+
+  const applyRegistrationDates = () => {
+    const { from, to } = dateDraft;
+    if (!isDateFieldValid(from) || !isDateFieldValid(to)) {
+      setDateError('Nhập ngày hợp lệ theo định dạng YYYY-MM-DD.');
+      return;
+    }
+    if (from && to && from > to) {
+      setDateError('Từ ngày phải trước hoặc trùng Đến ngày.');
+      return;
+    }
+    setDateError('');
+    setRegistrationDates(dateDraft);
+    setPage(1);
+  };
 
   // Mutations
   const updateUserCredits = useUpdateUserCredits();
@@ -320,7 +377,7 @@ export default function AdminUsersPage() {
             {u.tripsCount} chuyến đi
           </Text>
           <Text className="text-[10px] text-brand-textMuted">
-            Đăng ký: {formatDate(u.createdAt)}
+            Đăng ký: {formatRegistrationDate(u.createdAt)}
           </Text>
         </View>
       ),
@@ -476,6 +533,33 @@ export default function AdminUsersPage() {
             </View>
           </View>
 
+          <View className="gap-2">
+            <Text className="text-xs font-bold text-brand-text">Ngày đăng ký</Text>
+            <View className="flex-row flex-wrap items-end gap-2">
+              <View className="w-36">
+                <RegistrationDateInput label="Từ ngày" value={dateDraft.from} onChange={(from) => {
+                  setDateDraft((draft) => ({ ...draft, from }));
+                  setDateError('');
+                }} />
+              </View>
+              <View className="w-36">
+                <RegistrationDateInput label="Đến ngày" value={dateDraft.to} onChange={(to) => {
+                  setDateDraft((draft) => ({ ...draft, to }));
+                  setDateError('');
+                }} />
+              </View>
+              <Button label="Áp dụng" size="sm" onPress={applyRegistrationDates} />
+              <Button label="Xóa lọc" size="sm" variant="outline" onPress={() => {
+                const cleared = { from: '', to: '' };
+                setDateDraft(cleared);
+                setRegistrationDates(cleared);
+                setDateError('');
+                setPage(1);
+              }} />
+            </View>
+            {dateError ? <Text accessibilityRole="alert" className="text-xs text-red-600">{dateError}</Text> : null}
+          </View>
+
           <FilterChips
             options={[
               { value: 'all', label: 'Tất cả', count: summary?.total },
@@ -498,8 +582,8 @@ export default function AdminUsersPage() {
           data={users}
           keyExtractor={(u) => u.id}
           loading={isLoading}
-          emptyTitle="Không có người dùng nào"
-          emptyMessage="Không tìm thấy người dùng phù hợp với từ khóa hoặc bộ lọc đã chọn."
+          emptyTitle={isError ? 'Không tải được người dùng' : 'Không có người dùng nào'}
+          emptyMessage={isError ? 'Bấm nút làm mới để thử lại.' : 'Không tìm thấy người dùng phù hợp với từ khóa hoặc bộ lọc đã chọn.'}
           minWidth={1080}
         />
 

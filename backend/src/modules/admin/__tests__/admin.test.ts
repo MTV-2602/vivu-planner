@@ -8,6 +8,7 @@ import {
   generateDateBuckets,
   formatVNLocalDate,
   formatVNLocalMonth,
+  getRegistrationDateBounds,
   sanitizeSearchQuery,
   validateCreditsInput,
   calculateNewCredits,
@@ -66,6 +67,27 @@ describe('Admin Module - Financial & Revenue Calculations', () => {
 });
 
 describe('Admin Module - Date Ranges & Zero-filled Time Series', () => {
+  it('includes the entire selected registration day in Vietnam time', () => {
+    assert.deepEqual(getRegistrationDateBounds('2026-11-27', '2026-11-27'), {
+      start: '2026-11-26T17:00:00.000Z',
+      endExclusive: '2026-11-27T17:00:00.000Z',
+    });
+    assert.deepEqual(getRegistrationDateBounds('2026-11-27', undefined), {
+      start: '2026-11-26T17:00:00.000Z', endExclusive: undefined,
+    });
+    assert.deepEqual(getRegistrationDateBounds(undefined, '2026-11-27'), {
+      start: undefined, endExclusive: '2026-11-27T17:00:00.000Z',
+    });
+    assert.deepEqual(getRegistrationDateBounds(undefined, undefined), { start: undefined, endExclusive: undefined });
+  });
+
+  it('rejects invalid dates, multiple values and reversed registration periods', () => {
+    assert.equal(getRegistrationDateBounds('2026-02-30', undefined), null);
+    assert.equal(getRegistrationDateBounds(undefined, '27/11/2026'), null);
+    assert.equal(getRegistrationDateBounds(['2026-11-27'], undefined), null);
+    assert.equal(getRegistrationDateBounds('2026-11-28', '2026-11-27'), null);
+  });
+
   it('should accurately calculate date ranges and prior comparison periods', () => {
     const range30 = resolveDateRange('30d');
     assert.equal(range30.range, '30d');

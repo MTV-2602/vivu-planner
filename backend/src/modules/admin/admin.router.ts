@@ -23,6 +23,7 @@ import {
   generateDateBuckets,
   formatVNLocalDate,
   formatVNLocalMonth,
+  getRegistrationDateBounds,
   isRealPaidOrder,
   isAdminGrantOrder,
   resolvePlanLabel,
@@ -700,15 +701,23 @@ router.post('/orders/:id/activate', async (req: Request, res: Response) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.get('/users', async (req: Request, res: Response) => {
   try {
+    const dateBounds = getRegistrationDateBounds(req.query.createdFrom, req.query.createdTo);
+    if (!dateBounds) {
+      return res.status(400).json({ error: 'Khoảng ngày đăng ký không hợp lệ.' });
+    }
     const search = sanitizeSearchQuery(req.query.search as string);
     const filter = (req.query.filter as string) || 'all';
     const sort = (req.query.sort as string) || 'created_desc';
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
 
+    let profilesQuery = supabaseAdmin.from('profiles').select('*');
+    if (dateBounds.start) profilesQuery = profilesQuery.gte('created_at', dateBounds.start);
+    if (dateBounds.endExclusive) profilesQuery = profilesQuery.lt('created_at', dateBounds.endExclusive);
+
     // Truy vấn song song tối đa 3 bảng: profiles, trips (lấy count), payment_orders (lấy spent)
     const [profilesRes, tripsRes, ordersRes] = await Promise.all([
-      supabaseAdmin.from('profiles').select('*'),
+      profilesQuery,
       supabaseAdmin.from('trips').select('user_id'),
       supabaseAdmin.from('payment_orders').select('user_id, amount, status, method'),
     ]);
@@ -775,7 +784,7 @@ router.get('/users', async (req: Request, res: Response) => {
       };
     });
 
-    // Thống kê summary toàn bộ
+    // Thống kê theo khoảng ngày đăng ký, trước khi áp dụng tìm kiếm và nhóm tài khoản
     const summary = {
       total: allFormattedUsers.length,
       pro: allFormattedUsers.filter((u) => u.remainingTrips > 0).length,

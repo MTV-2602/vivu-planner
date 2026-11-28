@@ -237,6 +237,8 @@ export interface AdminUsersQueryParams {
   search?: string;
   filter?: string;
   sort?: string;
+  createdFrom?: string;
+  createdTo?: string;
   page?: number;
   limit?: number;
 }
@@ -647,6 +649,8 @@ export function useAdminUsers(params: AdminUsersQueryParams = {}) {
     search: params.search || '',
     filter: params.filter || 'all',
     sort: params.sort || 'created_desc',
+    createdFrom: params.createdFrom || undefined,
+    createdTo: params.createdTo || undefined,
     page: params.page || 1,
     limit: params.limit || 20,
   };
