@@ -460,9 +460,7 @@ Trả lời CHỈ bằng JSON hợp lệ tuân thủ schema được cung cấp.
     const effectiveCustomTokens = aiConfig.maxTokens || 16384;
     const effectiveGeminiTokens = aiConfig.geminiMaxTokens || 16384;
 
-    const requestedProvider = tripData?.ai_provider;
-    const hasActiveGateway = Boolean(aiConfig.isActive && aiConfig.apiKey);
-    const shouldUseGateway = requestedProvider === 'custom_openai' && hasActiveGateway;
+    const shouldUseGateway = aiConfig.provider === 'custom_openai' && Boolean(aiConfig.isActive && aiConfig.baseUrl && aiConfig.apiKey);
 
 function safeParseJson(raw: string): any {
   if (!raw || typeof raw !== 'string') {
@@ -669,12 +667,7 @@ function safeParseJson(raw: string): any {
         finalItinerary = await executeGemini();
       } catch (geminiErr: any) {
         console.warn(`[GeminiService] Gemini Direct thất bại (${geminiErr.message}).`);
-        if (hasActiveGateway) {
-          console.log('[GeminiService] Tự động kích hoạt Cổng AI Gateway cứu cánh (Fallback)...');
-          finalItinerary = await executeGateway();
-        } else {
-          throw geminiErr;
-        }
+        throw geminiErr;
       }
     }
 
@@ -1634,7 +1627,7 @@ QUY TẮC PHẢN HỒI:
 
   try {
     const aiConfig = await getEffectiveAiConfig();
-    const effectiveProvider = aiProviderOverride || aiConfig.provider;
+    const effectiveProvider = aiConfig.provider;
     const isCustomGateway = (effectiveProvider === 'custom_openai') && Boolean(aiConfig.baseUrl && aiConfig.apiKey) && aiConfig.isActive;
 
     if (isCustomGateway) {
@@ -2240,7 +2233,7 @@ QUY TẮC BẮT BUỘC:
 
   try {
     const aiConfig = await getEffectiveAiConfig();
-    const isCustomGateway = params.ai_provider === 'custom_openai' && Boolean(aiConfig.baseUrl && aiConfig.apiKey) && aiConfig.isActive;
+    const isCustomGateway = aiConfig.provider === 'custom_openai' && Boolean(aiConfig.baseUrl && aiConfig.apiKey) && aiConfig.isActive;
 
     let rawPlaces: any[] = [];
 

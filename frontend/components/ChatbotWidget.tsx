@@ -3,12 +3,12 @@ import {
   View, Text, ScrollView, Pressable, TextInput,
   ActivityIndicator, Platform, useWindowDimensions
 } from 'react-native';
-import { MessageSquare, Send, Sparkles, X, Bot, User, Crown, Zap, Lock } from 'lucide-react-native';
+import { MessageSquare, Send, Sparkles, X, Bot, User } from 'lucide-react-native';
 import { useRouter, usePathname } from 'expo-router';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useChatbot } from '../context/ChatbotContext';
 import { useAuth } from '../hooks/useAuth';
-import PremiumModal from './PremiumModal';
+import { usePaymentStatus } from '../hooks/usePaymentStatus';
 import { api } from '../lib/api';
 import { BRAND_COLORS } from '../constants';
 
@@ -26,22 +26,17 @@ export function ChatbotWidget() {
   const pathname = usePathname();
   const { tripId, triggerPreview, isOpen, setIsOpen } = useChatbot();
   const { isPremium, isAdmin } = useAuth();
+  const { paymentStatus } = usePaymentStatus(isOpen);
   const router = useRouter();
   const { width: w, height: h } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
-  const [selectedAi, setSelectedAi] = useState<'gemini' | 'custom_openai'>('gemini');
-  const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [isCreatingTrip, setIsCreatingTrip] = useState(false);
-  const [creationProgress, setCreationProgress] = useState(0);
-  const [creationStage, setCreationStage] = useState('');
   
   const scrollViewRef = useRef<ScrollView>(null);
-  const isCreatingRef = useRef(false);
 
-  const isAiProActive = Boolean((selectedAi === 'custom_openai' || isPremium || isAdmin) && (isPremium || isAdmin));
+  const isAiProActive = Boolean(isPremium || isAdmin || paymentStatus?.annualUntil);
 
   const setDefaultWelcomeMessage = () => {
     if (tripId) {
@@ -100,9 +95,6 @@ export function ChatbotWidget() {
   // Reset messages khi tripId thay đổi, đồng thời reset trạng thái loading và load lại lịch sử nếu đang mở widget
   useEffect(() => {
     setDefaultWelcomeMessage();
-    setIsCreatingTrip(false);
-    setCreationProgress(0);
-    setCreationStage('');
     if (isOpen) {
       loadChatHistory();
     }
@@ -151,7 +143,6 @@ export function ChatbotWidget() {
       const response = await api.post(endpoint, {
         message: userMessage,
         history,
-        ai_provider: selectedAi
       });
 
       if (response.data?.success) {
@@ -187,91 +178,11 @@ export function ChatbotWidget() {
     }
   };
 
-  const handleCreateTripFromChat = async (params: any) => {
-    if (isCreatingTrip || isCreatingRef.current) return;
-    isCreatingRef.current = true;
-    setIsCreatingTrip(true);
-    setCreationProgress(0);
-    setCreationStage('Bắt đầu khởi tạo chuyến đi...');
-
-    // Progress Simulation Interval (Runs every 150ms to smoothly increment progress)
-    let currentProg = 0;
-    const progressInterval = setInterval(() => {
-      if (currentProg < 25) {
-        // Stage 1: Geo and Weather Check (0% - 25%)
-        currentProg += 1.5 + Math.random() * 2;
-        setCreationStage('Đang xác định tọa độ & kiểm tra thời tiết...');
-      } else if (currentProg < 55) {
-        // Stage 2: Place Searching (25% - 55%)
-        currentProg += 1.0 + Math.random() * 1.5;
-        setCreationStage('Đang kết nối kho dữ liệu địa điểm du lịch...');
-      } else if (currentProg < 85) {
-        // Stage 3: Gemini Itinerary Designing (55% - 85%)
-        currentProg += 0.5 + Math.random() * 0.8;
-        setCreationStage('Trí tuệ nhân tạo (AI) đang lập kế hoạch chi tiết...');
-      } else if (currentProg < 98) {
-        // Stage 4: Finishing up (85% - 98%)
-        currentProg += 0.1 + Math.random() * 0.2;
-        setCreationStage('Đang tối ưu hóa ngân sách & sắp xếp lịch trình...');
-      }
-      
-      const boundedProg = Math.min(Math.round(currentProg), 98);
-      setCreationProgress(boundedProg);
-    }, 150);
-
-    const city = params.destination_city || params.destination || params.city || 'Đà Nẵng';
-    const budget = Number(params.budget_total || params.budget) || 5000000;
-    const travelers = Number(params.traveler_count || params.travelers || params.guests) || 1;
-    const type = params.traveler_type || (travelers === 2 ? 'couple' : travelers > 2 ? 'friends' : 'solo');
-    const title = params.title || `Du hí ${city}`;
-
-    try {
-      const response = await api.post('/trips', {
-        title,
-        destination_city: city,
-        start_date: params.start_date,
-        end_date: params.end_date,
-        budget_total: budget,
-        traveler_count: travelers,
-        traveler_type: type,
-        special_requirements: params.special_requirements || '',
-        preferences: { food: true, nature: true, culture: true, entertainment: true }, // default preferences
-        ai_provider: selectedAi
-      }, {
-        timeout: 120000 // 2 minutes (120s) timeout to prevent premature aborts
-      });
-
-      clearInterval(progressInterval);
-      setCreationProgress(100);
-      setCreationStage('Hoàn tất! Đang chuyển hướng...');
-
-      // Small delay for the user to see 100% completion
-      await new Promise(resolve => setTimeout(resolve, 800));
-
-      if ((response.status === 201 || response.status === 200) && response.data?.id) {
-        setIsOpen(false); // Close chatbot
-        setIsCreatingTrip(false); // Reset loading state
-        isCreatingRef.current = false; // Reset block ref
-        setDefaultWelcomeMessage(); // Reset messages to avoid cache state on redirect
-        router.push(`/chuyen-di/${response.data.id}`); // Redirect to details page
-      } else {
-        isCreatingRef.current = false; // Reset block ref
-        alert(response.data?.error || 'Không thể tạo chuyến đi. Vui lòng kiểm tra lại ngân sách.');
-      }
-    } catch (err: any) {
-      clearInterval(progressInterval);
-      setCreationProgress(0);
-      setIsCreatingTrip(false);
-      isCreatingRef.current = false; // Reset block ref
-      console.error('[ChatbotWidget] Create trip failed:', err);
-      const errMsg = err.response?.data?.error || err.message || 'Lỗi kết nối';
-      alert(`Lỗi tạo chuyến đi: ${errMsg}`);
-    }
+  const openTripPlanner = (params: any) => {
+    const city = params.destination_city || params.destination || params.city;
+    setIsOpen(false);
+    router.push({ pathname: '/chuyen-di/moi', params: { city, budget: String(params.budget_total || params.budget || '') } } as any);
   };
-
-  if (pathname?.includes('/chuyen-di/moi')) {
-    return null;
-  }
 
   if (!isOpen) {
     return (
@@ -349,102 +260,6 @@ export function ChatbotWidget() {
         </Pressable>
       </View>
 
-      {/* Sub-header: Bộ chọn AI Model linh động */}
-      <View
-        className="flex-row justify-between items-center px-3.5 py-1.5"
-        style={{ backgroundColor: '#062027', borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)' }}
-      >
-        <View className="flex-row items-center gap-1.5">
-          <Text className="text-white/60 text-[10px] font-semibold">Mô hình AI:</Text>
-          {selectedAi === 'custom_openai' ? (
-            <View className="flex-row items-center gap-0.5 px-1.5 py-0.5 rounded bg-brand-accent/20 border border-brand-accent/30">
-              <Crown size={9} color={BRAND_COLORS.accent} />
-              <Text className="text-[9px] font-extrabold text-brand-accent">PRO</Text>
-            </View>
-          ) : (
-            <View className="px-1.5 py-0.5 rounded bg-white/10">
-              <Text className="text-[9px] font-bold text-white/70">Tiêu chuẩn</Text>
-            </View>
-          )}
-        </View>
-
-        <View className="flex-row gap-1 bg-white/5 p-0.5 rounded-lg border border-white/5">
-          {/* Option 1: AI Tiêu chuẩn */}
-          <Pressable
-            testID="chatbot-ai-standard-btn"
-            onPress={() => setSelectedAi('gemini')}
-            className={`px-2 py-0.5 rounded-md flex-row items-center gap-1 ${
-              selectedAi === 'gemini' ? 'bg-brand-primary' : 'bg-transparent'
-            }`}
-          >
-            <Zap size={10} color={selectedAi === 'gemini' ? 'white' : 'rgba(255,255,255,0.6)'} />
-            <Text className={`text-[10px] font-bold ${selectedAi === 'gemini' ? 'text-white' : 'text-white/60'}`}>
-              Tiêu chuẩn
-            </Text>
-          </Pressable>
-
-          {/* Option 2: AI Pro */}
-          <Pressable
-            testID="chatbot-ai-pro-btn"
-            onPress={() => {
-              if (isPremium || isAdmin) {
-                setSelectedAi('custom_openai');
-              } else {
-                setShowPremiumModal(true);
-              }
-            }}
-            className={`px-2 py-0.5 rounded-md flex-row items-center gap-1 ${
-              selectedAi === 'custom_openai' ? 'bg-brand-accent' : 'bg-transparent'
-            }`}
-          >
-            <Crown size={10} color={selectedAi === 'custom_openai' ? 'white' : BRAND_COLORS.gold} />
-            <Text className={`text-[10px] font-bold ${selectedAi === 'custom_openai' ? 'text-white' : 'text-white/60'}`}>
-              AI Pro
-            </Text>
-            {(!isPremium && !isAdmin) && (
-              <Lock size={9} color={BRAND_COLORS.gold} />
-            )}
-          </Pressable>
-        </View>
-      </View>
-
-      {isCreatingTrip ? (
-        <View className="flex-1 items-center justify-center p-6 bg-brand-bgDark" style={{ backgroundColor: '#0f4c5c' }}>
-          <View className="w-16 h-16 bg-brand-primary/10 rounded-full items-center justify-center mb-5">
-            <ActivityIndicator size="large" color="#0c77b0" />
-          </View>
-          
-          <Text className="text-white text-base font-display font-bold text-center mb-1">
-            Đang dệt lịch trình du lịch
-          </Text>
-          <Text className="text-white/60 text-xs text-center mb-5">
-            Trí tuệ nhân tạo đang xây dựng kế hoạch tối ưu cho bạn...
-          </Text>
-          
-          {/* Progress bar container */}
-          <View className="w-full bg-[#1b2d26] h-2.5 rounded-full overflow-hidden mb-3 border border-brand-line/20">
-            <View 
-              className="bg-brand-primary h-full rounded-full" 
-              style={{ width: `${creationProgress}%`, backgroundColor: '#0c77b0' }}
-            />
-          </View>
-          
-          {/* Percentage & Stage */}
-          <View className="flex-row justify-between w-full px-1 mb-6">
-            <Text className="text-white/60 text-[11px] font-semibold flex-1 pr-2" numberOfLines={1}>
-              {creationStage}
-            </Text>
-            <Text className="text-brand-primary text-xs font-extrabold" style={{ color: '#0c77b0' }}>
-              {creationProgress}%
-            </Text>
-          </View>
-          
-          <Text className="text-white/40 text-[10px] text-center italic mt-2">
-            Vui lòng giữ kết nối. Quá trình thiết kế, đối chiếu thời tiết và đề xuất các đối tác sẽ hoàn tất trong giây lát.
-          </Text>
-        </View>
-      ) : (
-        <>
           {/* Active Trip Banner Indicator */}
           {tripId && (
             <View 
@@ -455,7 +270,7 @@ export function ChatbotWidget() {
               <Text className="text-[10px] text-white font-bold" style={{ color: '#FFF2E0' }}>
                 {isAiProActive
                   ? 'Chế độ AI Pro: Nhận link Google Maps & tính dự kiến chi tiêu'
-                  : 'Chế độ AI Tiêu chuẩn: Tính toán chi tiêu dự kiến & giải đáp chuyến đi'}
+                  : 'Tính toán chi tiêu dự kiến và giải đáp về chuyến đi'}
               </Text>
             </View>
           )}
@@ -510,18 +325,13 @@ export function ChatbotWidget() {
                     {isModel && msg.isCreateTrip && msg.createTripParams && !tripId && (
                       <Pressable
                         testID="chatbot-create-trip-action-btn"
-                        onPress={() => handleCreateTripFromChat(msg.createTripParams)}
-                        disabled={isCreatingTrip}
+                        onPress={() => openTripPlanner(msg.createTripParams)}
                         className="mt-3.5 bg-brand-primary px-3 py-2 rounded-xl flex-row items-center gap-1.5 align-middle self-start"
-                        style={{ backgroundColor: '#0c77b0', opacity: isCreatingTrip ? 0.6 : 1 }}
+                        style={{ backgroundColor: '#0c77b0' }}
                       >
-                        {isCreatingTrip ? (
-                          <ActivityIndicator size="small" color="white" style={{ marginRight: 2 }} />
-                        ) : (
-                          <Sparkles size={12} color="white" />
-                        )}
+                        <Sparkles size={12} color="white" />
                         <Text className="text-white text-[10px] font-bold">
-                          {isCreatingTrip ? 'Đang tạo...' : `Tạo chuyến đi: ${msg.createTripParams.destination_city}`}
+                          Mở Live Map để chọn địa điểm
                         </Text>
                       </Pressable>
                     )}
@@ -579,18 +389,6 @@ export function ChatbotWidget() {
               <Send size={16} color="white" />
             </Pressable>
           </View>
-        </>
-      )}
-
-      {/* Premium Upgrade Modal */}
-      <PremiumModal
-        visible={showPremiumModal}
-        onClose={() => setShowPremiumModal(false)}
-        onActivated={() => {
-          setShowPremiumModal(false);
-          setSelectedAi('custom_openai');
-        }}
-      />
     </View>
   );
 }

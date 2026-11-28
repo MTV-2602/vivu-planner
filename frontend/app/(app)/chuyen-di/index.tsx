@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, ScrollView, Pressable, Platform, ActivityIndicator, Image, useWindowDimensions,
+  View, Text, ScrollView, Pressable, Platform, ActivityIndicator, Image, ImageBackground, useWindowDimensions,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -19,10 +19,12 @@ import SystemClock from '../../../components/SystemClock';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TripListSkeleton from '../../../components/loading/TripListSkeleton';
 import { BRAND_COLORS, APP_ROUTES } from '../../../constants';
+import { DESTINATION_PLACES } from '../../../constants/destinations';
 import PremiumModal from '../../../components/PremiumModal';
 import ConfirmModal from '../../../components/ConfirmModal';
 import ProfileModal from '../../../components/ProfileModal';
 import JoinTripByCodeModal from '../../../components/JoinTripByCodeModal';
+import AnnualFamilyModal from '../../../components/AnnualFamilyModal';
 import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { formatHeaderChip } from '../../../lib/plans';
 import notify from '../../../lib/notify';
@@ -106,10 +108,13 @@ export default function Dashboard() {
   const userEmail = user?.email || '';
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const dashboardScroll = useRef<ScrollView>(null);
+  const cityMenuY = useRef(0);
+  const showCityMenu = () => dashboardScroll.current?.scrollTo({ y: cityMenuY.current, animated: true });
   // Navbar quá hẹp (<380px): ẩn text, chỉ giữ icon để tránh tràn
   const isNarrow = width < 380;
   // Tham số ?paid=1 từ success.tsx (đã verify ở server, không cần gọi lại)
-  const { paid } = useLocalSearchParams<{ paid?: string }>();
+  const { paid, annual_family } = useLocalSearchParams<{ paid?: string; annual_family?: string }>();
   // Chỉ hiện banner db warning 1 lần để tránh spam
   const dbWarnShownRef = useRef(false);
 
@@ -118,6 +123,10 @@ export default function Dashboard() {
   const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
+  const [showFamily, setShowFamily] = useState(false);
+  useEffect(() => {
+    if (annual_family === '1') setShowFamily(true);
+  }, [annual_family]);
   const [confirmModal, setConfirmModal] = useState<{
     visible: boolean;
     title: string;
@@ -270,7 +279,7 @@ export default function Dashboard() {
           </Pressable>
         </View>
       )}
-      <ScrollView
+      <ScrollView ref={dashboardScroll}
         className="flex-1"
         style={{ backgroundColor: '#F8F9FA' }}
         contentContainerStyle={{ flexGrow: 1 }}
@@ -604,6 +613,9 @@ export default function Dashboard() {
           </View>
 
           <View className="flex-row gap-3 flex-wrap">
+            <Pressable accessibilityRole="button" onPress={() => setShowFamily(true)} className="px-4 py-2.5 rounded-xl border border-brand-line bg-white">
+              <Text className="text-sm font-bold text-brand-primary">Nhóm Pro</Text>
+            </Pressable>
             <Pressable
               testID="btn-open-join-trip-modal"
               onPress={() => setShowJoinModal(true)}
@@ -620,7 +632,7 @@ export default function Dashboard() {
             </Pressable>
 
             <Pressable
-              onPress={() => router.push(APP_ROUTES.NEW_TRIP as any)}
+              onPress={showCityMenu}
               className="flex-row items-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl"
               style={{
                 backgroundColor: '#0c77b0',
@@ -711,7 +723,7 @@ export default function Dashboard() {
                   className="text-xs md:text-sm text-center leading-relaxed"
                   style={{ color: '#5A6E65' }}
                 >
-                  Bạn chưa có chuyến đi nào được lưu. Hãy lên kế hoạch chuyến đi mới theo sở thích cá nhân, hoặc trò chuyện trực tiếp với trợ lý ViVu AI để được tư vấn lộ trình và tạo lịch trình tự động!
+                  Bạn chưa có chuyến đi nào được lưu. Hãy lên kế hoạch chuyến đi mới theo sở thích cá nhân, hoặc trò chuyện với ViVu AI để tìm ý tưởng trước khi chọn điểm trên Live Map!
                 </Text>
               </View>
 
@@ -720,7 +732,7 @@ export default function Dashboard() {
                 {/* Button 1: Tạo chuyến đi mới */}
                 <Pressable
                   testID="create-new-trip-btn"
-                  onPress={() => router.push(APP_ROUTES.NEW_TRIP as any)}
+                  onPress={showCityMenu}
                   className="flex-1 flex-row items-center justify-center gap-2 px-6 py-3.5 rounded-2xl shadow-md"
                   style={{
                     minWidth: 200,
@@ -988,8 +1000,34 @@ export default function Dashboard() {
             })}
           </View>
         )}
+        <View testID="dashboard-city-menu" onLayout={(event) => { cityMenuY.current = event.nativeEvent.layout.y; }} className="gap-4 mt-6">
+          <Text className="font-display text-xl font-extrabold text-brand-primary">Chọn tỉnh thành để tạo chuyến mới</Text>
+          <View className="flex-row flex-wrap gap-3">
+            {DESTINATION_PLACES.map(({ name, image }) => {
+              const city = name.split(/ - |,/)[0];
+              const destination = ({
+                'An Giang': 'Phú Quốc', 'Bình Định': 'Quy Nhơn', 'Bình Thuận': 'Phan Thiết',
+                'Hồ Chí Minh': 'TP. Hồ Chí Minh', 'Khánh Hòa': 'Nha Trang', 'Lâm Đồng': 'Đà Lạt',
+                'Lào Cai': 'Sa Pa', 'Quảng Ngãi': 'Lý Sơn', 'Sơn La': 'Mộc Châu', 'Tuyên Quang': 'Hà Giang',
+              } as Record<string, string>)[city] || city;
+              return (
+                <Pressable key={name} accessibilityRole="button" accessibilityLabel={name}
+                  onPress={() => router.push({ pathname: APP_ROUTES.NEW_TRIP, params: { city: destination } } as any)}
+                  style={{ flexBasis: isMobile ? '46%' : '23%', flexGrow: 1, maxWidth: isMobile ? '49%' : '25%',
+                    borderRadius: 12, overflow: 'hidden', backgroundColor: BRAND_COLORS.primary }}>
+                  <ImageBackground source={image} resizeMode="cover" style={{ height: 104, justifyContent: 'flex-end' }}>
+                    <View style={{ backgroundColor: 'rgba(14,35,37,0.70)', padding: 8 }}>
+                      <Text numberOfLines={2} className="text-white text-sm font-extrabold">{name}</Text>
+                    </View>
+                  </ImageBackground>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
       </View>
     </ScrollView>
+    <AnnualFamilyModal visible={showFamily} onClose={() => setShowFamily(false)} onBuy={() => { setShowFamily(false); setShowPremiumModal(true); }} />
     <PremiumModal
       visible={showPremiumModal}
       onClose={() => setShowPremiumModal(false)}

@@ -182,7 +182,6 @@ export default function TripDetail() {
   const [cachedTrip, setCachedTrip] = useState<TripDetailData | null>(null);
 
   // Disruption modal
-  const [disruptionOpen, setDisruptionOpen] = useState(false);
   const [disruptionType, setDisruptionType] = useState('weather_change');
   const [disruptionDesc, setDisruptionDesc] = useState('');
   const [disruptionDayId, setDisruptionDayId] = useState('');
@@ -693,7 +692,6 @@ export default function TripDetail() {
       setDisplayedItems(displayedList);
       setDisruptionType('other');
       setDisruptionDesc('AI điều chỉnh lịch trình qua Chatbot');
-      setDisruptionOpen(false);
       setPreviewOpen(true);
       setQuestionAnswers({});
     });
@@ -727,7 +725,6 @@ export default function TripDetail() {
         }
       });
       setSelectedItems(allNew);
-      setDisruptionOpen(false);
       setPreviewOpen(true);
       setQuestionAnswers({});
     },
@@ -1099,7 +1096,7 @@ export default function TripDetail() {
     }
     const totalCredits = (statusData?.pro_credits || 0) + (statusData?.monthly_credits || 0);
     const remainingTrips = statusData?.remainingTrips ?? totalCredits;
-    const hasCredits = remainingTrips > 0 || (Boolean(statusData?.isPremium) && remainingTrips > 0);
+    const hasCredits = remainingTrips > 0 || Boolean(statusData?.annualUntil);
 
     if (!hasCredits) {
       setAppToast({ text: 'Bạn cần mua gói Pro để nâng cấp chuyến đi này', type: 'info' });
@@ -1110,7 +1107,7 @@ export default function TripDetail() {
     setConfirmModal({
       visible: true,
       title: 'Nâng cấp lên AI Pro ✨',
-      message: `Nâng cấp chuyến này lên AI Pro sẽ trừ 1 lượt Pro trong tài khoản của bạn (Hiện còn ${remainingTrips} lượt). Bạn có muốn tiếp tục?`,
+      message: statusData?.annualUntil ? 'Nâng cấp chuyến này bằng gói Pro Gia Đình?' : `Nâng cấp chuyến này lên AI Pro sẽ trừ 1 lượt Pro trong tài khoản của bạn (hiện còn ${remainingTrips} lượt).`,
       onConfirm: async () => {
         try {
           const upgrade = await api.post(`/trips/${id}/upgrade-pro`);
@@ -1302,15 +1299,6 @@ export default function TripDetail() {
     }
   };
 
-  // ── Disruption type options ───────────────────────────────────────────────
-  const DISRUPTION_TYPES = [
-    { value: 'weather_change', label: 'Thay đổi thời tiết' },
-    { value: 'budget_shortage', label: 'Hụt ngân sách' },
-    { value: 'health_issue', label: 'Vấn đề sức khỏe' },
-    { value: 'delay', label: 'Trễ chuyến / Tắc nghẽn' },
-    { value: 'other', label: 'Sự cố khác' },
-  ];
-  const dayOptions = sortedDays.map(d => ({ value: d.id, label: `Ngày 0${d.day_number} (${formatDate(d.date)})` }));
   const STATUS_OPTIONS = [
     { value: 'planned', label: 'Đang lên lịch' }, { value: 'confirmed', label: 'Đã xác nhận' },
     { value: 'skipped', label: 'Bỏ qua' }, { value: 'replaced', label: 'Đã thay thế' },
@@ -1631,17 +1619,6 @@ export default function TripDetail() {
                 )}
                 {!isAdmin && (
                   <>
-                    <Pressable
-                      onPress={() => setDisruptionOpen(true)}
-                      className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl"
-                      style={{
-                        backgroundColor: '#0c77b0',
-                        cursor: 'pointer' as any,
-                      }}
-                    >
-                      <AlertTriangle size={15} color="white" />
-                      <Text className="text-xs md:text-sm font-bold text-white">Báo sự cố</Text>
-                    </Pressable>
                     {isCollaborator && !isOwner && (
                       <Pressable
                         onPress={() => setConfirmModal({
@@ -1754,9 +1731,6 @@ export default function TripDetail() {
                       • Ngày {d.day_number}: {(d.weather_summary as any)?.note}
                     </Text>
                   ))}
-                  <Text style={{ color: '#92400E', fontSize: 11, marginTop: 4, fontStyle: 'italic' }}>
-                    💡 Nếu thời tiết thay đổi, bấm "Báo sự cố" để AI tự điều chỉnh lịch trình.
-                  </Text>
                 </View>
               </View>
             )}
@@ -1862,59 +1836,6 @@ export default function TripDetail() {
         onClose={() => setShowPremiumModal(false)}
         onActivated={() => refetchStatus()}
       />
-
-      {/* ── DISRUPTION MODAL ───────────────────────────────────────────────── */}
-      <ModalShell visible={disruptionOpen} onClose={() => setDisruptionOpen(false)}>
-        <ScrollView className="bg-brand-bg rounded-3xl border border-brand-line/50" style={{ maxHeight: 600 }}>
-          <View className="p-8 gap-6">
-            <View className="flex-row justify-between items-center border-b border-brand-line/35 pb-4">
-              <View className="flex-row items-center gap-2">
-                <AlertTriangle size={20} color={BRAND_COLORS.danger} />
-                <Text className="font-display font-extrabold text-lg text-brand-text">Báo sự cố chuyến đi</Text>
-              </View>
-              <Pressable onPress={() => setDisruptionOpen(false)} className="p-1 rounded bg-brand-line/10">
-                <X size={16} color={BRAND_COLORS.textSoft} />
-              </Pressable>
-            </View>
-
-            <View className="gap-4">
-              <View className="gap-1.5">
-                <Text className="text-sm font-bold text-brand-textSoft">Loại sự cố</Text>
-                <SelectPicker options={DISRUPTION_TYPES} value={disruptionType} onChange={setDisruptionType} />
-              </View>
-              <View className="gap-1.5">
-                <Text className="text-sm font-bold text-brand-textSoft">Điều chỉnh lịch trình từ ngày</Text>
-                <SelectPicker options={dayOptions} value={disruptionDayId} onChange={setDisruptionDayId} />
-              </View>
-              <View className="gap-1.5">
-                <Text className="text-sm font-bold text-brand-textSoft">Mô tả chi tiết sự cố</Text>
-                <TextInput
-                  value={disruptionDesc} onChangeText={setDisruptionDesc} multiline numberOfLines={3}
-                  placeholder="Ví dụ: Trời mưa bão to từ chiều hôm nay không đi biển được..."
-                  className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm bg-brand-bg text-brand-text"
-                  placeholderTextColor={BRAND_COLORS.textMuted}
-                  style={{ minHeight: 80, textAlignVertical: 'top' }}
-                />
-              </View>
-            </View>
-
-            <View className="flex-row justify-end gap-3 pt-4 border-t border-brand-line/35">
-              <Pressable onPress={() => setDisruptionOpen(false)} className="px-4 py-2.5 rounded-lg border border-brand-line">
-                <Text className="text-xs font-bold text-brand-textSoft">Hủy bỏ</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => { if (!disruptionDesc) return; previewMutation.mutate({ disruption_type: disruptionType, description: disruptionDesc, day_id: disruptionDayId || null }); }}
-                disabled={previewMutation.isPending}
-                className="flex-row items-center gap-1.5 px-5 py-3 rounded-xl bg-brand-danger"
-                style={previewMutation.isPending ? { opacity: 0.5 } : undefined}
-              >
-                {previewMutation.isPending ? <ActivityIndicator size="small" color="white" /> : <Sparkles size={16} color="white" />}
-                <Text className="text-white text-xs font-bold">{previewMutation.isPending ? 'AI đang phân tích...' : 'Yêu cầu AI điều chỉnh'}</Text>
-              </Pressable>
-            </View>
-          </View>
-        </ScrollView>
-      </ModalShell>
 
       {/* ── AI PREVIEW MODAL ───────────────────────────────────────────────── */}
       {proposedItinerary && (
@@ -2067,7 +1988,7 @@ export default function TripDetail() {
                   {isAddingNewItem ? <Plus size={20} color={BRAND_COLORS.primary} /> : <PenLine size={20} color={BRAND_COLORS.primary} />}
                   <View>
                     <Text className="font-display font-extrabold text-lg text-brand-text">
-                      {isAddingNewItem ? 'Thêm địa điểm vào Giỏ chờ' : 'Chỉnh sửa hoạt động'}
+                      {isAddingNewItem ? 'Thêm địa điểm từ link Google Maps' : 'Chỉnh sửa hoạt động'}
                     </Text>
                     {isAddingNewItem && (
                       <Text className="text-xs text-brand-textSoft">
@@ -2510,7 +2431,7 @@ export default function TripDetail() {
                 </View>
                 <View>
                   <Text className="font-display font-extrabold text-base text-brand-text">
-                    🗺️ Mở Live Map nhặt địa điểm ({trip?.destination_city || 'Điểm đến'})
+                    Thêm địa điểm từ ViVu Map ({trip?.destination_city || 'Điểm đến'})
                   </Text>
                   <Text className="text-xs text-brand-textSoft">
                     Chọn địa điểm thực tế thêm tiếp vào giỏ chờ (giữ nguyên lịch cũ)

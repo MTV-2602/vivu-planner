@@ -10,6 +10,8 @@ import { geocodeOnline } from '../places/geocoding.service';
 import { getWeatherForecast } from '../weather/weather.service';
 import { generateItinerary, adaptItinerary, generateAlternatives, chatWithItinerary, generateRichPlacesPool, buildRichPlacesFallback, generateDeterministicPlaceId, GeneratedItinerary } from '../ai/gemini.service';
 import { getRelevantPartners, convertPartnersToPlaceCandidates, logPartnerEvent, normalizeCityName } from '../partners/partners.service';
+import { getAnnualProUntil } from '../payment/annualPro';
+import { scheduleSelectedPlaces, type CartCandidate } from './selectedCartSchedule';
 import {
   TripStatus,
   TravelerType,
@@ -22,7 +24,6 @@ import {
   BUDGET_AUTO_SCALE_FACTOR,
   isUserPremium,
   getProCredits,
-  getFreeQuota
 } from '../../constants';
 
 const router = Router();
@@ -1408,7 +1409,7 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
         .select('*')
         .eq('id', userId)
         .maybeSingle();
-      hasProAccess = isUserPremium(profile);
+      hasProAccess = isUserPremium(profile) || (requestsPro && Boolean(await getAnnualProUntil(userId)));
     }
     if (requestsPro && !hasProAccess) return res.status(403).json({ error: 'Bạn cần lượt Pro để nạp dữ liệu địa phương cho AI Pro.', requires_premium: true });
     const isPro = requestsPro && hasProAccess;
@@ -1513,7 +1514,8 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
     destination_city,
     start_date,
     end_date,
-    budget_total,
+    budget_total: rawBudgetTotal,
+    budget_breakdown,
     traveler_count,
     traveler_type,
     preferences,
@@ -1553,6 +1555,18 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
     }
   }
 
+  const categoryBudget = asObject(budget_breakdown);
+  const budgetCategories = ['transport', 'accommodation', 'dining', 'cafe', 'entertainment'];
+  const enteredBudget = Object.fromEntries(budgetCategories.flatMap((key) => {
+    const amount = categoryBudget[key];
+    return typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0 ? [[key, amount]] : [];
+  }));
+  const categoryTotal = Object.values(enteredBudget).reduce((sum, amount) => sum + amount, 0);
+  const budget_total = categoryTotal || rawBudgetTotal;
+  const budgetPatch = categoryTotal > 0
+    ? { budget_breakdown: { ...asObject(existingDraftTrip?.budget_breakdown), ...enteredBudget } }
+    : {};
+
   const { data: profile } = await supabaseAdmin
     .from('profiles')
     .select('*')
@@ -1571,7 +1585,6 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
   // Pro là OPT-IN: người dùng chủ động chọn tạo chuyến Pro hoặc dùng tính năng Pro
   // Tuyệt đối KHÔNG tự động ép chuyến đi thành Pro chỉ vì user đang có gói Pro
   const wantsPro = Boolean(
-    req.body.ai_provider === 'custom_openai' ||
     req.body.is_ai_pro === true ||
     req.body.use_pro_workspace === true ||
     (creation_mode === 'manual' && req.body.use_pro_workspace === true) ||
@@ -1581,39 +1594,33 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
     existingDraftTrip?.preferences?.ai_tier === 'pro'
   );
 
-  const proInfo = getProCredits(profile, new Date());
-  const freeQuota = getFreeQuota(profile);
-  const alreadyConsumed = Boolean(existingDraftTrip?.preferences?.pro_credit_consumed);
-  const alreadyConsumedFree = Boolean(existingDraftTrip?.preferences?.quota_consumed);
-
-  // Kiểm tra quota theo loại chuyến đi: Không chặn lỗi nếu là bản nháp đang chọn giỏ / mời nhóm (isDraftOnly) hoặc đã trừ quota trước đó
-  if (!isDraftOnly) {
-    if (wantsPro) {
-      if (!alreadyConsumed && proInfo.total <= 0) {
-        return res.status(403).json({
-          error: 'Bạn đã hết lượt Pro. Vui lòng mua thêm gói để tạo chuyến Pro.',
-          requires_premium: true
-        });
-      }
-    } else {
-      if (!alreadyConsumedFree && freeQuota.remaining <= 0 && !existingDraftTrip) {
-        return res.status(403).json({
-          error: `Bạn đã sử dụng hết hạn mức (${freeQuota.total} chuyến đi). Vui lòng nâng cấp gói để tiếp tục sáng tạo chuyến đi!`
-        });
-      }
-    }
+  if (!wantsPro) {
+    return res.status(403).json({ error: 'Chuyến đi mới cần quyền Pro và được lập từ Live Map.', requires_premium: true });
   }
+  const proInfo = getProCredits(profile, new Date());
+  const hasProAccess = proInfo.total > 0 || Boolean(await getAnnualProUntil(userId));
+  const alreadyConsumed = Boolean(existingDraftTrip?.preferences?.pro_credit_consumed);
 
-  // Kiểm tra phân quyền sử dụng AI Gateway bên thứ 3 (Chỉ dành cho chuyến Pro)
-  const requestedAiProvider = req.body.ai_provider;
-  if (!isDraftOnly && requestedAiProvider === 'custom_openai' && !alreadyConsumed && proInfo.total <= 0) {
+  if (!alreadyConsumed && !hasProAccess) {
     return res.status(403).json({
-      error: 'Mô hình AI Chuyên Sâu (GPT-5.4 / Gemini 3.8 Flash High) là đặc quyền dành riêng cho chuyến Pro. Vui lòng nạp thêm lượt Pro để trải nghiệm!',
+      error: 'Bạn đã hết lượt Pro. Chọn gói Pro để tiếp tục lập chuyến.',
       requires_premium: true
     });
   }
 
-  const isAiPro = wantsPro && (alreadyConsumed || proInfo.total > 0 || Boolean(profile?.role === 'admin'));
+  if (isDraftOnly && creation_mode !== 'manual') {
+    return res.status(400).json({ error: 'Chỉ có thể tạo bản nháp từ Live Map.' });
+  }
+  const selectedCart = Array.isArray(cart_items) ? cart_items : [];
+  const invalidPlace = selectedCart.some((item) => {
+    const name = item?.place?.name ?? item?.place?.title ?? item?.name ?? item?.title;
+    return typeof name !== 'string' || !name.trim();
+  });
+  if (invalidPlace || (!isDraftOnly && !selectedCart.length)) {
+    return res.status(400).json({ error: 'Hãy chọn ít nhất một địa điểm trên Live Map trước khi xếp lịch.' });
+  }
+
+  const isAiPro = wantsPro && (alreadyConsumed || hasProAccess || Boolean(profile?.role === 'admin'));
 
   if (!destination_city || !start_date || !end_date || !budget_total) {
     return res.status(400).json({ error: 'Missing required parameters: destination_city, start_date, end_date, budget_total' });
@@ -1658,7 +1665,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
   const minRequiredBudget = BUDGET_ESTIMATION_CONFIG.calculateMinimumBudget(daysCount, nightsCount, travelers);
   
   const parsedBudget = parseFloat(budget_total);
-  if (isNaN(parsedBudget) || parsedBudget < minRequiredBudget) {
+  if (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || (categoryTotal === 0 && parsedBudget < minRequiredBudget)) {
     return res.status(400).json({
       error: `Ngân sách tối thiểu dự kiến cho chuyến đi ${daysCount} ngày (${nightsCount} đêm) của ${travelers} khách tại ${destination_city} là ${minRequiredBudget.toLocaleString('vi-VN')}đ. Vui lòng tăng ngân sách hợp lệ để tiếp tục.`
     });
@@ -1721,6 +1728,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
             start_date: correctedStartDate,
             end_date: correctedEndDate,
             budget_total: parseFloat(budget_total),
+            ...budgetPatch,
             traveler_count: parseInt(traveler_count || '1'),
             traveler_type: traveler_type || TravelerType.SOLO,
             preferences: enrichedPreferences,
@@ -1770,6 +1778,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
             start_date: correctedStartDate,
             end_date: correctedEndDate,
             budget_total: parseFloat(budget_total),
+            ...budgetPatch,
             traveler_count: parseInt(traveler_count || '1'),
             traveler_type: traveler_type || TravelerType.SOLO,
             preferences: enrichedPreferences,
@@ -2026,37 +2035,15 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
       return res.status(201).json(buildCreatedTripResponse(trip, fullTrip, enrichedPreferences, dbDaysWithItems, isAiPro, quotaDeducted));
     }
 
-    // 2. Tối ưu song song: Fetch đồng thời thời tiết, quét địa điểm và tìm kiếm đối tác
-    const [weatherForecast, batchPlaces, relevantPartners] = await Promise.all([
+    const [weatherForecast, relevantPartners] = await Promise.all([
       getWeatherForecast(lat, lng, correctedStartDate, correctedEndDate).catch(() => []),
-      fetchCandidatePlacesForCity(
-        destination_city,
-        lat,
-        lng,
-        preferences,
-        special_requirements || '',
-        title || '',
-        parseFloat(budget_total) || 5000000,
-        parseInt(traveler_count || '1') || 1
-      ).catch(() => getDefaultPlacesForCity(destination_city)),
-      isAiPro
-        ? getRelevantPartners(
-            destination_city,
-            lat,
-            lng,
-            preferences || {},
-            parseFloat(budget_total) || 0,
-            correctedStartDate,
-            correctedEndDate,
-            parseInt(traveler_count || '1')
-          ).catch(() => [])
-        : Promise.resolve([])
+      getRelevantPartners(destination_city, lat, lng, preferences || {},
+        parseFloat(budget_total) || 0, correctedStartDate, correctedEndDate, travelers).catch(() => []),
     ]);
-    const partnerCandidates = isAiPro ? convertPartnersToPlaceCandidates(relevantPartners) : [];
 
     // Chuyển đổi cart_items thành PlaceCandidate nếu có
     const safeCartItems: any[] = Array.isArray(cart_items) ? cart_items : [];
-    const cartPlaceCandidates: PlaceCandidate[] = safeCartItems.map((cItem: any) => {
+    const cartPlaceCandidates: CartCandidate[] = safeCartItems.map((cItem: any) => {
       const p = cItem.place || cItem;
       const rawPlaceId = p.id || p.google_place_id || cItem.partner_id || `cart_${crypto.randomUUID()}`;
       const rawCategory = String(p.category || '').toLowerCase();
@@ -2081,85 +2068,19 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         rating,
         price_level: priceLevel,
         address: p.address || p.description || cItem.notes || '',
-        booking_url: p.booking_url || p.google_map_url || undefined
+        booking_url: p.booking_url || p.google_map_url || undefined,
+        estimatedCost: parseOptionalCost(cItem.custom_cost ?? p.estimated_cost),
+        duration: Math.min(1440, Math.max(1, Math.floor(Number(cItem.durationMinutes ?? p.durationMinutes) || 60))),
       };
     });
 
-    const cartAccommodations = cartPlaceCandidates.filter(p => p.category === 'accommodation');
-    const cartDining = cartPlaceCandidates.filter(p => p.category === 'dining');
-    const cartAttractions = cartPlaceCandidates.filter(p => p.category === 'attraction');
-    const cartRentals = cartPlaceCandidates.filter(p => p.category === 'rental');
-
-    const mergedAccommodations = deduplicatePlaces([
-      ...cartAccommodations,
-      ...partnerCandidates.filter(p => p.category === 'accommodation'),
-      ...batchPlaces.accommodation
-    ]);
-    const mergedDining = deduplicatePlaces([
-      ...cartDining,
-      ...partnerCandidates.filter(p => p.category === 'dining'),
-      ...batchPlaces.dining
-    ]);
-    const mergedAttractions = deduplicatePlaces([
-      ...cartAttractions,
-      ...partnerCandidates.filter(p => p.category === 'attraction'),
-      ...batchPlaces.attraction
-    ]);
-    const mergedRentals = deduplicatePlaces([
-      ...cartRentals,
-      ...partnerCandidates.filter(p => p.category === 'rental'),
-      ...batchPlaces.rental
-    ]);
- 
-    const totalBudgetVal = parseFloat(budget_total) || 5000000;
-    const travelerCountVal = parseInt(traveler_count || '1') || 1;
-    const budgetPerPaxVal = totalBudgetVal / travelerCountVal;
-
-    let filteredAccommodations = mergedAccommodations;
-    if (budgetPerPaxVal < 8000000) {
-      filteredAccommodations = mergedAccommodations.filter(p => {
-        if (p.price_level && p.price_level >= 3) return false;
-        const name = (p.name || '').toLowerCase();
-        if (
-          name.includes('resort') ||
-          name.includes('5 sao') ||
-          name.includes('four seasons') ||
-          name.includes('intercontinental') ||
-          name.includes('marriott') ||
-          name.includes('luxury')
-        ) {
-          return false;
-        }
-        return true;
-      });
-    }
-
-    if (filteredAccommodations.length < 3) {
-      const defAccs = getDefaultPlacesForCity(destination_city).accommodation.filter(p =>
-        budgetPerPaxVal >= 8000000 || (p.price_level < 3 && !p.name.toLowerCase().includes('resort'))
-      );
-      defAccs.forEach(da => {
-        if (!filteredAccommodations.some(fa => fa.name.toLowerCase() === da.name.toLowerCase())) {
-          filteredAccommodations.push(da);
-        }
-      });
-    }
-
-    let enrichedAttractions = [...mergedAttractions];
-    if (enrichedAttractions.length < 10) {
-      const defAtts = getDefaultPlacesForCity(destination_city).attraction;
-      defAtts.forEach(da => {
-        if (!enrichedAttractions.some(ea => ea.name.toLowerCase() === da.name.toLowerCase())) {
-          enrichedAttractions.push(da);
-        }
-      });
-    }
-
+    const mergedAccommodations = cartPlaceCandidates.filter(p => p.category === 'accommodation');
+    const mergedDining = cartPlaceCandidates.filter(p => p.category === 'dining');
+    const mergedAttractions = cartPlaceCandidates.filter(p => p.category === 'attraction');
+    const mergedRentals = cartPlaceCandidates.filter(p => p.category === 'rental');
     const candidatePlaces = {
-      accommodation: filteredAccommodations.slice(0, Math.max(5, AI_CANDIDATE_LIMITS.ACCOMMODATION)),
-      dining: mergedDining.slice(0, Math.min(20, AI_CANDIDATE_LIMITS.DINING)),
-      attraction: enrichedAttractions.slice(0, Math.max(15, AI_CANDIDATE_LIMITS.ATTRACTION)),
-      rental: mergedRentals.slice(0, AI_CANDIDATE_LIMITS.RENTAL)
+      accommodation: mergedAccommodations, dining: mergedDining,
+      attraction: mergedAttractions, rental: mergedRentals,
     };
 
     // Bổ sung vào special_requirements đoạn nhắc bắt buộc nếu có cart_items
@@ -2170,7 +2091,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         return p.name || p.title || cItem.title;
       }).filter(Boolean).join(', ');
 
-      const mandatoryNotice = `[ĐỊA ĐIỂM BẮT BUỘC TỪ GIỎ HÀNG DU KHÁCH]: Người dùng đã chọn trước các địa điểm: ${placeNames}. Hãy sắp xếp các địa điểm này vào lịch trình.`;
+      const mandatoryNotice = `[ĐỊA ĐIỂM BẮT BUỘC TỪ GIỎ HÀNG DU KHÁCH]: Người dùng đã chọn trước các địa điểm: ${placeNames}. Sắp xếp đúng các địa điểm này một lần vào lịch trình và giữ nguyên google_place_id. Không thêm địa điểm khác.`;
       effectiveSpecialRequirements = effectiveSpecialRequirements
         ? `${effectiveSpecialRequirements}\n\n${mandatoryNotice}`
         : mandatoryNotice;
@@ -2227,6 +2148,8 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
     }
 
     // Mã tham gia: tái dùng mã VIVU còn hạn của bản nháp, nếu không có thì sinh mã mới (không trùng)
+    itinerary.days = scheduleSelectedPlaces(itinerary, cartPlaceCandidates, correctedStartDate, daysCount);
+
     const aiExistingDraftPrefs = asObject(existingDraftTrip?.preferences);
     const aiInviteSeed = seedTripInvites(aiExistingDraftPrefs, req.user!.id, pickActiveInviteCode(aiExistingDraftPrefs) || await generateUniqueInviteCode());
 
@@ -2256,6 +2179,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
           start_date: correctedStartDate,
           end_date: correctedEndDate,
           budget_total: parseFloat(budget_total),
+          ...budgetPatch,
           traveler_count: parseInt(traveler_count || '1'),
           traveler_type: traveler_type || TravelerType.SOLO,
           preferences: enrichedPreferences,
@@ -2304,6 +2228,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
           start_date: correctedStartDate,
           end_date: correctedEndDate,
           budget_total: parseFloat(budget_total),
+          ...budgetPatch,
           traveler_count: parseInt(traveler_count || '1'),
           traveler_type: traveler_type || TravelerType.SOLO,
           preferences: enrichedPreferences,
@@ -2772,7 +2697,7 @@ router.post('/:id/upgrade-pro', requireAuth, async (req: any, res: Response) => 
 
     // Kiểm tra sơ bộ lượt Pro
     const proInfo = getProCredits(profile, new Date());
-    if (proInfo.total <= 0) {
+    if (proInfo.total <= 0 && !await getAnnualProUntil(userId)) {
       return res.status(403).json({
         error: 'Bạn không còn lượt Pro khả dụng. Vui lòng mua thêm gói để nâng cấp chuyến đi này!',
         requires_premium: true,
@@ -3028,7 +2953,7 @@ router.post('/chat', requireAuth, aiChatLimiter, async (req: any, res: Response)
     .eq('id', req.user!.id)
     .maybeSingle();
 
-  const isPremium = isUserPremium(userProfile);
+  const isPremium = isUserPremium(userProfile) || (ai_provider === 'custom_openai' && Boolean(await getAnnualProUntil(req.user!.id)));
   const isAdmin = req.isAdmin === true || req.user?.role === UserRole.ADMIN || userProfile?.role === UserRole.ADMIN;
   let targetProvider = ai_provider;
   if (targetProvider === 'custom_openai' && !isPremium && !isAdmin) {

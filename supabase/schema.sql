@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   is_premium      boolean     NOT NULL DEFAULT false,
   premium_until   timestamptz,
   pro_credits     int         NOT NULL DEFAULT 0 CHECK (pro_credits >= 0),
+  pro_trial_granted boolean NOT NULL DEFAULT false,
   monthly_credits int         NOT NULL DEFAULT 0 CHECK (monthly_credits >= 0),
   quota_total     int         NOT NULL DEFAULT 3 CHECK (quota_total >= 0),
   quota_used      int         NOT NULL DEFAULT 0 CHECK (quota_used >= 0),
@@ -862,6 +863,26 @@ DROP TRIGGER IF EXISTS trg_protect_profile_privileges ON public.profiles;
 CREATE TRIGGER trg_protect_profile_privileges BEFORE UPDATE ON public.profiles
   FOR EACH ROW
   EXECUTE FUNCTION public.protect_profile_privilege_fields();
+
+CREATE OR REPLACE FUNCTION public.grant_profile_pro_trial()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.role = 'user' THEN
+      NEW.pro_credits := COALESCE(NEW.pro_credits, 0) + 1;
+      NEW.pro_trial_granted := true;
+    END IF;
+  ELSIF OLD.pro_trial_granted THEN
+    NEW.pro_trial_granted := true;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_profiles_pro_trial ON public.profiles;
+CREATE TRIGGER trg_profiles_pro_trial
+  BEFORE INSERT OR UPDATE OF pro_trial_granted ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.grant_profile_pro_trial();
 
 -- 8.2 Tu dong tao ho so khi nguoi dung dang ky tai khoan moi
 CREATE OR REPLACE FUNCTION public.handle_new_user()

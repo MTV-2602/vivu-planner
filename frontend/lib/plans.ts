@@ -9,6 +9,7 @@ export interface PricingPlan {
   description?: string;
   sort_order?: number;
   is_active?: boolean;
+  is_unlimited?: boolean;
   features?: string[];
   icon?: string;
   badge?: string;
@@ -17,6 +18,7 @@ export interface PricingPlan {
 export interface PaymentStatus {
   isPremium: boolean;
   remainingTrips: number;
+  annualUntil?: string | null;
   singleCredits?: number;
   monthlyCredits?: number;
   rawMonthlyCredits?: number;
@@ -89,6 +91,7 @@ export function normalizePlans(raw: any): PricingPlan[] {
         description,
         sort_order,
         is_active,
+        is_unlimited: item.is_unlimited === true,
         features,
         icon: item.icon,
         badge: item.badge,
@@ -109,7 +112,8 @@ export function normalizePlans(raw: any): PricingPlan[] {
  * duration_days === 0 => `${N} lượt • Không thời hạn`
  * duration_days > 0 => `${N} lượt • ${D} ngày`
  */
-export function describePlan(plan: { quota_total_grant?: number; duration_days?: number }): string {
+export function describePlan(plan: { quota_total_grant?: number; duration_days?: number; is_unlimited?: boolean }): string {
+  if (plan.is_unlimited) return 'Pro không giới hạn • 1 năm';
   const quota = plan.quota_total_grant ?? 1;
   const days = plan.duration_days ?? 0;
   if (days <= 0) {
@@ -123,7 +127,8 @@ export function describePlan(plan: { quota_total_grant?: number; duration_days?:
  * duration_days === 0 => `+N LƯỢT`
  * duration_days > 0 => `+N LƯỢT / D NGÀY`
  */
-export function getPlanBadge(plan: { quota_total_grant?: number; duration_days?: number }): string {
+export function getPlanBadge(plan: { quota_total_grant?: number; duration_days?: number; is_unlimited?: boolean }): string {
+  if (plan.is_unlimited) return 'KHÔNG GIỚI HẠN';
   const quota = plan.quota_total_grant ?? 1;
   const days = plan.duration_days ?? 0;
   if (days <= 0) {
@@ -147,6 +152,10 @@ export function getPlanDescription(plan: PricingPlan): string {
  */
 export function formatVND(amount: number): string {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
+}
+
+export function getPlanOriginalPrice(plan: Pick<PricingPlan, 'id' | 'amount'>) {
+  return plan.id === 'single_trip' && plan.amount === 19_000 ? 75_000 : undefined;
 }
 
 export interface WalletFormatResult {
@@ -240,6 +249,7 @@ export function formatWallet(status?: PaymentStatus | null): WalletFormatResult 
  * khi 0: `✨ Nâng cấp Pro`
  */
 export function formatHeaderChip(status?: PaymentStatus | null): { text: string; isPro: boolean; color: string } {
+  if (status?.annualUntil) return { text: '👑 Pro Gia Đình', isPro: true, color: '#D4A017' };
   const remaining = status?.remainingTrips ?? 0;
   if (remaining > 0) {
     let days: number | null = null;

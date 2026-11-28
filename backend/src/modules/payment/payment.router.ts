@@ -18,6 +18,7 @@ import {
   ORDER_EXPIRATION_MS,
 } from './payment.service';
 import { generateBookingConfirmationHTML } from '../email/email.service';
+import { activateAnnualProOrder, ANNUAL_FAMILY_AMOUNT, ANNUAL_FAMILY_PLAN, getAnnualProUntil } from './annualPro';
 import {
   PaymentStatus,
   PaymentMethod,
@@ -46,6 +47,8 @@ export interface PricingPlanItem {
   description: string;
   sort_order: number;
   is_active: boolean;
+  is_unlimited?: boolean;
+  features?: string[];
 }
 
 export let cachedPlans: PricingPlanItem[] = [];
@@ -54,7 +57,7 @@ export async function loadPlansFromDb(): Promise<PricingPlanItem[]> {
   try {
     const { data, error } = await supabaseAdmin
       .from('pricing_plans')
-      .select('id, amount, price, label, name, duration_days, quota_total_grant, description, sort_order, is_active')
+      .select('id, amount, price, label, name, duration_days, quota_total_grant, description, sort_order, is_active, is_unlimited, features')
       .eq('is_active', true)
       .order('sort_order', { ascending: true });
 
@@ -68,6 +71,8 @@ export async function loadPlansFromDb(): Promise<PricingPlanItem[]> {
         description: typeof p.description === 'string' ? p.description : '',
         sort_order: Number(p.sort_order ?? idx),
         is_active: p.is_active !== false,
+        is_unlimited: p.id === ANNUAL_FAMILY_PLAN && p.is_unlimited === true,
+        features: Array.isArray(p.features) ? p.features : undefined,
       }));
       return cachedPlans;
     }
@@ -137,7 +142,7 @@ router.post('/create-order', requireAuth, async (req: any, res: Response) => {
 
     // 2. Validate số tiền: số nguyên VND > 0
     const amount = Number(planConfig.amount);
-    if (!Number.isInteger(amount) || amount <= 0) {
+    if (!Number.isInteger(amount) || amount <= 0 || (plan === ANNUAL_FAMILY_PLAN && amount !== ANNUAL_FAMILY_AMOUNT)) {
       return res.status(400).json({ error: 'Số tiền gói cước không hợp lệ.' });
     }
 
@@ -675,7 +680,7 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
     const proInfo = getProCredits(profile, now);
     const freeQuota = getFreeQuota(profile);
 
-    let planName = 'Gói Miễn Phí';
+    let planName = 'Chưa có gói Pro';
     let planId = 'free';
 
     if (isAdmin) {
@@ -702,7 +707,7 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
           planName = matchedPlan?.label || 'Gói Chuyến Đơn';
           planId = matchedPlan?.id || 'single_trip';
         } else {
-          planName = 'Gói Chuyến Đơn';
+          planName = profile?.pro_trial_granted && proInfo.proCredits === 1 ? 'Pro dùng thử' : 'Ví Pro';
         }
       } catch {
         planName = 'Gói Chuyến Đơn';
@@ -732,11 +737,17 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
       }
     }
 
-    const isPremium = isAdmin || proInfo.total > 0;
+    const annualUntil = await getAnnualProUntil(userId);
+    if (annualUntil && !isAdmin) {
+      planName = 'ViVu Pro Gia Đình';
+      planId = ANNUAL_FAMILY_PLAN;
+    }
+    const isPremium = isAdmin || Boolean(annualUntil) || proInfo.total > 0;
     const hasActiveMonthly = !isAdmin && proInfo.hasActiveMonthly && proInfo.monthlyCredits > 0;
 
     return res.json({
       isPremium,
+      annualUntil,
       remainingTrips: isAdmin ? 9999 : proInfo.total,
       singleCredits: isAdmin ? 9999 : proInfo.proCredits,
       monthlyCredits: isAdmin ? 0 : (hasActiveMonthly ? proInfo.monthlyCredits : 0),
@@ -778,6 +789,44 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
 });
 
 // ─── GET /api/payment/my-orders ─────────────────────────────────────────────
+router.get('/pro-family', requireAuth, async (req, res) => {
+  const { data, error } = await supabaseAdmin.rpc('get_annual_pro_family', {
+    p_user_id: req.user!.id,
+    p_email: req.user!.email ?? '',
+  });
+  if (error) return res.status(503).json({ error: 'Không tải được nhóm Pro.' });
+  return res.json(data);
+});
+
+router.post('/pro-family', requireAuth, async (req, res) => {
+  const { action, email, seatId } = req.body || {};
+  const seatActions = ['accept', 'decline', 'remove'];
+  if (![...seatActions, 'invite', 'leave'].includes(action)
+    || (action === 'invite' && (typeof email !== 'string' || email.length > 254))
+    || (seatActions.includes(action) && (typeof seatId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(seatId)))) {
+    return res.status(400).json({ error: 'Thông tin thay đổi nhóm Pro không hợp lệ.' });
+  }
+
+  const { error } = await supabaseAdmin.rpc('change_annual_pro_family', {
+    p_user_id: req.user!.id,
+    p_email: req.user!.email ?? '',
+    p_action: action,
+    p_target_email: action === 'invite' ? email : null,
+    p_seat_id: seatActions.includes(action) ? seatId : null,
+  });
+  if (error) {
+    const errors: Record<string, string> = {
+      FAMILY_OWNER_REQUIRED: 'Chỉ chủ gói còn hạn mới được mời thành viên.',
+      INVALID_INVITE_EMAIL: 'Nhập email hợp lệ của người bạn muốn mời.',
+      FAMILY_FULL: 'Nhóm đã có đủ 3 chỗ dành cho thành viên.',
+      ALREADY_IN_FAMILY: 'Bạn đã có gói năm hoặc đang thuộc một nhóm Pro khác.',
+      INVITATION_UNAVAILABLE: 'Lời mời đã hết hạn hoặc không dành cho tài khoản này.',
+    };
+    return res.status(errors[error.message] ? 409 : 503).json({ error: errors[error.message] ?? 'Không lưu được thay đổi nhóm Pro.' });
+  }
+  return res.json({ success: true });
+});
+
 router.get('/my-orders', requireAuth, async (req: any, res: Response) => {
   try {
     const userId = req.user!.id;
@@ -891,6 +940,13 @@ router.get('/bookings/confirm/:token', async (req: Request, res: Response) => {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 export async function activatePremiumForUser(userId: string, planKey: string = 'monthly', order?: { id?: string | null; order_code?: string | number | null }) {
+  if (planKey === ANNUAL_FAMILY_PLAN) {
+    if (!order?.id) throw new Error('Thiếu đơn thanh toán gói năm.');
+    if (await activateAnnualProOrder(order.id, userId)) {
+      await broadcastOrderActivated({ ...order, user_id: userId });
+    }
+    return { success: true };
+  }
   // Đọc cấu hình gói cước từ Database (KHÔNG lọc is_active để gói bị ẩn vẫn kích hoạt được)
   const { data: dbPlan, error: planErr } = await supabaseAdmin
     .from('pricing_plans')

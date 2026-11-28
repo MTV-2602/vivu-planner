@@ -698,6 +698,12 @@ describe('Partner Pro Gating & Hermetic Isolation Test Suite', () => {
       assert.equal(failedRead.getData().preferences.is_ai_pro, true);
       assert.equal(failedRead.getData().preferences.use_local_data, true);
       assert.equal(failedRead.getData().days.length, 3);
+      const emptyProCart = createMockReqRes({ user: req.user, body: { ...req.body, creation_mode: 'ai_auto', is_draft: false } });
+      await findRouteHandler(tripsRouter, 'post', '/')(emptyProCart.req, emptyProCart.res);
+      assert.equal(emptyProCart.getStatus(), 400);
+      const oldOneClick = createMockReqRes({ user: req.user, body: { ...req.body, creation_mode: undefined, is_draft: false, is_ai_pro: false } });
+      await findRouteHandler(tripsRouter, 'post', '/')(oldOneClick.req, oldOneClick.res);
+      assert.equal(oldOneClick.getStatus(), 403);
       availableCredits = 0;
       const forged = createMockReqRes({ user: { id: 'creator-fixture', role: 'user' }, body: {
         ...req.body, creation_mode: 'ai_auto', is_draft: false, is_ai_pro: true, preferences: { use_local_data: true }

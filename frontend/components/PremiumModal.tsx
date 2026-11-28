@@ -18,6 +18,7 @@ import {
   describePlan,
   getPlanBadge,
   getPlanDescription,
+  getPlanOriginalPrice,
   formatVND,
   formatWallet,
   PricingPlan,
@@ -85,7 +86,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
   invalidateStatusRef.current = invalidateStatus;
 
   // Snapshot credits trước khi tạo đơn để đối soát thay đổi
-  const initialSnapshotRef = useRef<{ trips: number; single: number; monthly: number }>({ trips: 0, single: 0, monthly: 0 });
+  const initialSnapshotRef = useRef<{ trips: number; single: number; monthly: number; annualUntil: string | null }>({ trips: 0, single: 0, monthly: 0, annualUntil: null });
 
   // Lấy danh sách gói cước động từ backend
   const { data: rawPlansData, isLoading: plansLoading, refetch: refetchPlans } = useQuery({
@@ -195,6 +196,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
             (data.remainingTrips ?? 0) > initial.trips ||
             (data.singleCredits ?? 0) > initial.single ||
             (data.monthlyCredits ?? 0) > initial.monthly ||
+            (data.annualUntil && data.annualUntil !== initial.annualUntil) ||
             (data.hasActiveMonthly && !statusData?.hasActiveMonthly);
 
           if (increased) {
@@ -258,6 +260,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
         trips: statusData?.remainingTrips ?? 0,
         single: statusData?.singleCredits ?? 0,
         monthly: statusData?.monthlyCredits ?? 0,
+        annualUntil: statusData?.annualUntil ?? null,
       };
 
       const { data } = await api.post('/payment/create-order', {
@@ -494,34 +497,14 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8, minWidth: 0 }}>
                       {isCurrentPremium ? <Crown size={20} color="#CA8A04" style={{ flexShrink: 0 }} /> : <Sparkles size={20} color="#64748B" style={{ flexShrink: 0 }} />}
                       <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '800', color: isCurrentPremium ? '#854D0E' : '#334155', flexShrink: 1 }}>
-                        Tài khoản: {statusData?.planName || (isCurrentPremium ? 'Gói Pro' : 'Gói Miễn Phí')}
+                        Tài khoản: {statusData?.planName || (isCurrentPremium ? 'Gói Pro' : 'Chưa có gói Pro')}
                       </Text>
                     </View>
                     <View style={{ backgroundColor: isCurrentPremium ? '#CA8A04' : '#64748B', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
                       <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>
-                        {isCurrentPremium ? 'ĐANG HOẠT ĐỘNG' : 'MIỄN PHÍ'}
+                        {isCurrentPremium ? 'ĐANG HOẠT ĐỘNG' : 'CHƯA CÓ PRO'}
                       </Text>
                     </View>
-                  </View>
-
-                  {/* 1. Ví Miễn Phí (AI Tiêu Chuẩn) */}
-                  <View testID="wallet-free" style={{ backgroundColor: '#F1F5F9', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#CBD5E1', gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, marginRight: 8 }}>
-                        <Gift size={16} color="#059669" style={{ flexShrink: 0 }} />
-                        <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '700', color: '#1E293B', flexShrink: 1 }}>
-                          Ví Miễn Phí (AI Tiêu Chuẩn)
-                        </Text>
-                      </View>
-                      <View style={{ backgroundColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, flexShrink: 0 }}>
-                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>
-                          {wallet.freeRemaining}/{wallet.freeTotal} chuyến
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={{ fontSize: 11, color: '#64748B', paddingLeft: 22 }}>
-                      Đã dùng {statusData?.freeUsed ?? statusData?.tripsUsed ?? Math.max(0, wallet.freeTotal - wallet.freeRemaining)} / tổng {wallet.freeTotal} lượt • còn {wallet.freeRemaining} lượt AI Tiêu chuẩn
-                    </Text>
                   </View>
 
                   {/* 2. Pro không thời hạn */}
@@ -752,11 +735,11 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
                           {plans.map((plan) => {
                             const isSelected = selectedPlan === plan.id;
                             const isDuration = (plan.duration_days ?? 0) > 0;
-                            const badge = isDuration ? '👑 THEO THỜI HẠN' : '⚡ THEO LƯỢT';
-                            const durationLabel = isDuration
+                            const badge = plan.is_unlimited ? '👑 GIA ĐÌNH' : isDuration ? '👑 THEO THỜI HẠN' : '⚡ THEO LƯỢT';
+                            const durationLabel = plan.is_unlimited ? 'Có hạn 1 năm' : isDuration
                               ? `Có hạn ${plan.duration_days} ngày`
                               : 'Không giới hạn thời gian';
-                            const quotaBenefit = isDuration
+                            const quotaBenefit = plan.is_unlimited ? 'Lập chuyến Pro không giới hạn' : isDuration
                               ? `+${plan.quota_total_grant} lượt Pro trong ${plan.duration_days} ngày`
                               : `+${plan.quota_total_grant} lượt tạo/nâng cấp chuyến đi Pro vĩnh viễn`;
                             const desc = getPlanDescription(plan);
@@ -805,7 +788,12 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
                                 </View>
 
                                 <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>{plan.label}</Text>
-                                <Text style={{ fontSize: 18, fontWeight: '900', color: BRAND_COLORS.primary }}>{formatVND(plan.amount)}</Text>
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 7 }}>
+                                  {getPlanOriginalPrice(plan) && (
+                                    <Text style={{ color: '#64748B', textDecorationLine: 'line-through' }}>{formatVND(getPlanOriginalPrice(plan)!)}</Text>
+                                  )}
+                                  <Text style={{ fontSize: 18, fontWeight: '900', color: BRAND_COLORS.primary }}>{formatVND(plan.amount)}</Text>
+                                </View>
 
                                 <View style={{
                                   backgroundColor: isSelected ? '#DCFCE7' : '#F1F5F9',
@@ -845,7 +833,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
                       {selectedPlanObj && (
                         <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: '#F1F5F9' }}>
                           <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic' }}>
-                            💡 {selectedPlanObj.duration_days > 0
+                            💡 {selectedPlanObj.is_unlimited ? 'Gia hạn thêm 1 năm và giữ nhóm hiện tại.' : selectedPlanObj.duration_days > 0
                               ? `Mua khi còn hạn sẽ cộng dồn lượt và cộng thêm ${selectedPlanObj.duration_days} ngày.`
                               : `Cộng dồn ${selectedPlanObj.quota_total_grant} lượt, không thời hạn.`}
                           </Text>

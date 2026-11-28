@@ -8,6 +8,7 @@ import { logPartnerEvent } from './partners.service';
 import { parsePartnerExcel, importPartners, verifyRecordPinEvidence, extractCoordinatesFromUrl, validateMapsUrl, resolveGoogleMapsVenuePin, parseVndPrice } from './partnerImport.service';
 import { previewLocalData, commitLocalData } from './localDataImport.service';
 import { isUserPremium } from '../../constants';
+import { getAnnualProUntil } from '../payment/annualPro';
 import { deleteSelectedLocations, verifySelectedLocations } from './localDataManagement.service';
 
 const router = Router();
@@ -67,7 +68,7 @@ async function canReadLocalData(req: any): Promise<boolean> {
   if (req.isAdmin === true || req.user?.role === 'admin') return true;
   if (isDbMocked) return false;
   const { data: profile } = await supabaseAdmin.from('profiles').select('*').eq('id', req.user.id).maybeSingle();
-  return isUserPremium(profile);
+  return isUserPremium(profile) || Boolean(await getAnnualProUntil(req.user.id));
 }
 
 // POST /api/admin/partners/:id/click - Public endpoint to log partner clicks (requires user auth, not admin)

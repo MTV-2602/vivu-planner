@@ -3,6 +3,7 @@ import axios from 'axios';
 import { supabaseAdmin } from '../../config/supabase';
 import { broadcastRealtime } from '../../utils/realtime';
 import { PaymentStatus, PaymentMethod, computeGrant } from '../../constants';
+import { activateAnnualProOrder, ANNUAL_FAMILY_PLAN } from './annualPro';
 
 // Shared expiration constants
 export const PAYMENT_EXPIRE_SECONDS = 15 * 60; // 15 phút cho cổng PayOS expiredAt
@@ -527,6 +528,12 @@ export async function activateOrderById(
           plan: order.plan,
         };
       }
+    }
+
+    if (order.plan === ANNUAL_FAMILY_PLAN) {
+      const activated = await activateAnnualProOrder(order.id, order.user_id);
+      if (activated) await broadcastOrderActivated(order);
+      return { activated, reason: activated ? undefined : 'already_completed', userId: order.user_id, plan: order.plan };
     }
 
     // 4. Chuyển trạng thái đơn sang completed một cách atomic (cho phép từ pending hoặc cancelled)

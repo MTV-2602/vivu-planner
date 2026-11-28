@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, Pressable, Platform, Animated, useWindowDimensions, ImageBackground, ScrollView } from 'react-native';
-import type { ImageSourcePropType } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -9,10 +8,10 @@ import {
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
-import { supabase } from '../lib/supabase';
+import { DESTINATION_PLACES } from '../constants/destinations';
 import { useRealtimeChannel } from '../lib/realtime';
 import { useAuth } from '../hooks/useAuth';
-import { normalizePlans, describePlan, getPlanBadge, getPlanDescription, formatVND } from '../lib/plans';
+import { normalizePlans, describePlan, getPlanBadge, getPlanDescription, formatVND, getPlanOriginalPrice } from '../lib/plans';
 import Reveal from '../components/Reveal';
 import LocalizedBentoGrid from '../components/LocalizedBentoGrid';
 import TripWorkspaceSplitView from '../components/TripWorkspaceSplitView';
@@ -47,34 +46,6 @@ const NAV_ITEMS = [
   { id: 2, label: 'Bản đồ & Lịch trình' },
   { id: 3, label: 'Bảng giá' },
   { id: 4, label: 'Đánh giá' },
-];
-
-type DestinationPlace = { name: string; image?: ImageSourcePropType };
-
-const destinationImageSource = (objectPath: string): ImageSourcePropType => ({
-  uri: supabase.storage.from('destination-images').getPublicUrl(objectPath).data.publicUrl,
-});
-
-const DESTINATION_PLACES: DestinationPlace[] = [
-  { name: 'An Giang - Phú Quốc', image: destinationImageSource('destinations/an-giang-phu-quoc.jpg') },
-  { name: 'Bình Định - Quy Nhơn', image: destinationImageSource('destinations/binh-dinh-cu-quy-nhon.jpg') },
-  { name: 'Bình Thuận - Mũi Né/ Phan Thiết', image: destinationImageSource('destinations/binh-thuan-mui-ne-phan-thiet.jpg') },
-  { name: 'Bình Thuận - Phan Thiết, Phú Quý', image: destinationImageSource('destinations/binh-thuan-phan-thiet-phu-quy.jpg') },
-  { name: 'Đà Nẵng - Hội An', image: destinationImageSource('destinations/da-nang-hoi-an.jpg') },
-  { name: 'Đắk Lắk', image: destinationImageSource('destinations/dak-lak.jpg') },
-  { name: 'Hà Nội', image: destinationImageSource('destinations/ha-noi.jpg') },
-  { name: 'Hồ Chí Minh', image: destinationImageSource('destinations/ho-chi-minh.webp') },
-  { name: 'Huế', image: destinationImageSource('destinations/hue.jpg') },
-  { name: 'Khánh Hòa - Nha Trang, Bình Hưng', image: destinationImageSource('destinations/khanh-hoa-nha-trang-binh-hung.jpg') },
-  { name: 'Lâm Đồng - Đà Lạt', image: destinationImageSource('destinations/lam-dong-da-lat.jpg') },
-  { name: 'Lào Cai - Sa Pa', image: destinationImageSource('destinations/lao-cai-sa-pa.jpg') },
-  { name: 'Ninh Bình', image: destinationImageSource('destinations/ninh-binh.avif') },
-  { name: 'Ninh Thuận - Vĩnh Hy', image: destinationImageSource('destinations/ninh-thuan-vinh-hy.jpg') },
-  { name: 'Phú Yên', image: destinationImageSource('destinations/phu-yen-cu.jpg') },
-  { name: 'Quảng Ngãi - Lý Son', image: destinationImageSource('destinations/quang-ngai-ly-son.jpg') },
-  { name: 'Sơn La - Mộc Châu', image: destinationImageSource('destinations/son-la-moc-chau.jpg') },
-  { name: 'Tuyên Quang - Hà Giang', image: destinationImageSource('destinations/tuyen-quang-ha-giang-cu.jpg') },
-  { name: 'Vũng Tàu', image: destinationImageSource('destinations/vung-tau-cu.jpg') },
 ];
 
 const MOCK_CITY_CARDS = [
@@ -1035,7 +1006,8 @@ export default function Landing() {
               const badge = getPlanBadge(pkg);
               const desc = getPlanDescription(pkg);
               const priceText = formatVND(pkg.amount);
-              const priceSub = pkg.duration_days > 0 ? `/ ${pkg.duration_days} ngày` : 'Không thời hạn';
+              const originalPrice = getPlanOriginalPrice(pkg);
+              const priceSub = pkg.is_unlimited ? '/ năm' : pkg.duration_days > 0 ? `/ ${pkg.duration_days} ngày` : 'Không thời hạn';
               const featuresList: { text: string; enabled: boolean }[] = pkg.features && pkg.features.length > 0
                 ? pkg.features.map((f: any) => typeof f === 'string' ? { text: f, enabled: true } : f)
                 : [
@@ -1084,6 +1056,7 @@ export default function Landing() {
                     </View>
 
                     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: T.cardBorder }}>
+                      {originalPrice && <Text style={{ color: T.textMuted, textDecorationLine: 'line-through' }}>{formatVND(originalPrice)}</Text>}
                       <Text style={{ fontFamily: F.loraBold, fontSize: 26, color: T.accent }}>
                         {priceText}
                       </Text>

@@ -271,7 +271,9 @@ export interface GoogleCalendarWorkspaceProps {
   totalBudget?: number;
   budgetBreakdown?: {
     food?: number;
+    dining?: number;
     hotel?: number;
+    accommodation?: number;
     transport?: number;
     entertainment?: number;
     cafe?: number;
@@ -399,6 +401,8 @@ export default function GoogleCalendarWorkspace({
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
 
   const [activeDay, setActiveDay] = useState(1);
+  const [wholeTripBudget, setWholeTripBudget] = useState(false);
+  const [budgetDisplay, setBudgetDisplay] = useState<'plan' | 'spent' | 'remaining'>('plan');
   const [daysCount, setDaysCount] = useState(propDaysCount);
   const [showCartInDetail, setShowCartInDetail] = useState(false);
 
@@ -695,6 +699,7 @@ export default function GoogleCalendarWorkspace({
 
   // State modal ghi / sửa chi tiêu theo ngày & địa điểm
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseForActivity, setExpenseForActivity] = useState(false);
   const expenseScrollViewRef = useRef<ScrollView>(null);
   const [selectedExpenseDay, setSelectedExpenseDay] = useState<number>(1);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>(''); // eventId hoặc 'custom'
@@ -720,7 +725,7 @@ export default function GoogleCalendarWorkspace({
 
   // ── REAL POINTER DRAG & DROP STATE ──
   const [pointerDrag, setPointerDrag] = useState<{
-    type: 'event' | 'standby';
+    type: 'event' | 'standby' | 'resize';
     id: string;
     item: StandbyPlaceItem | CalendarEventItem;
     pointerId: number;
@@ -817,7 +822,8 @@ export default function GoogleCalendarWorkspace({
             if (
               incoming.dayNumber !== ev.dayNumber ||
               incoming.startHour !== ev.startHour ||
-              incoming.startMinute !== ev.startMinute
+              incoming.startMinute !== ev.startMinute ||
+              incoming.durationMinutes !== ev.durationMinutes
             ) {
               return {
                 ...ev,
@@ -853,12 +859,15 @@ export default function GoogleCalendarWorkspace({
   const [movingEvent, setMovingEvent] = useState<CalendarEventItem | null>(null);
   const [selectedMoveDay, setSelectedMoveDay] = useState<number>(activeDay);
   const [moveTime, setMoveTime] = useState('');
+  const [moveEndTime, setMoveEndTime] = useState<string | null>(null);
   const [moveTimeError, setMoveTimeError] = useState('');
+  const [addActivityOpen, setAddActivityOpen] = useState(false);
   const timelineScroll = useRef<ScrollView>(null);
 
   const openMoveDialog = (event: CalendarEventItem) => {
     setSelectedMoveDay(event.dayNumber);
     setMoveTime(formatCalendarTime(eventStart(event)));
+    setMoveEndTime(null);
     setMoveTimeError('');
     setMovingEvent(event);
   };
@@ -880,9 +889,14 @@ export default function GoogleCalendarWorkspace({
 
   const firstTimelineMinute = displayedHours[0] * 60;
   const lastTimelineMinute = (displayedHours[displayedHours.length - 1] + 1) * 60;
+  const timelineDays = useMemo(() => isDesktop && wholeTripBudget
+    ? Array.from({ length: daysCount }, (_, index) => index + 1)
+    : [activeDay], [activeDay, daysCount, isDesktop, wholeTripBudget]);
   const timelineTiles = useMemo(
-    () => layoutTimeline(currentDayEvents, firstTimelineMinute, lastTimelineMinute),
-    [currentDayEvents, firstTimelineMinute, lastTimelineMinute]
+    () => timelineDays.flatMap((day, dayIndex) => layoutTimeline(events
+      .filter((event) => event.dayNumber === day).sort((a, b) => eventStart(a) - eventStart(b)),
+      firstTimelineMinute, lastTimelineMinute).map((tile) => ({ ...tile, dayIndex }))),
+    [events, firstTimelineMinute, lastTimelineMinute, timelineDays]
   );
 
   useEffect(() => {
@@ -898,11 +912,11 @@ export default function GoogleCalendarWorkspace({
   const plannedBudget = useMemo(() => {
     const total = Number(totalBudget) || 5000000;
     if (budgetBreakdown) {
-      const food = Number(budgetBreakdown.food) || Math.round(total * 0.25);
-      const cafe = Number(budgetBreakdown.cafe) || Math.round(total * 0.10);
-      const hotel = Number(budgetBreakdown.hotel) || Math.round(total * 0.30);
-      const attraction = Number(budgetBreakdown.entertainment) || Math.round(total * 0.15);
-      const other = Number(budgetBreakdown.transport) || Math.round(total * 0.20);
+      const food = Number(budgetBreakdown.dining ?? budgetBreakdown.food ?? Math.round(total * 0.25));
+      const cafe = Number(budgetBreakdown.cafe ?? Math.round(total * 0.10));
+      const hotel = Number(budgetBreakdown.accommodation ?? budgetBreakdown.hotel ?? Math.round(total * 0.30));
+      const attraction = Number(budgetBreakdown.entertainment ?? Math.round(total * 0.15));
+      const other = Number(budgetBreakdown.transport ?? budgetBreakdown.other ?? Math.round(total * 0.20));
       return {
         dining: food,
         cafe: cafe,
@@ -921,6 +935,24 @@ export default function GoogleCalendarWorkspace({
       total: total,
     };
   }, [totalBudget, budgetBreakdown]);
+
+  const budgetStrip = useMemo(() => {
+    const scopeEvents = wholeTripBudget ? events : currentDayEvents;
+    const scopeLogs = wholeTripBudget ? expenseLogs : expenseLogs.filter((log) => Number(log.dayNumber) === activeDay);
+    const planned = { dining: 0, cafe: 0, hotel: 0, attraction: 0, other: 0 };
+    scopeEvents.forEach((event) => { planned[autoClassifyCategory(event.category, event.title).key] += Number(event.cost) || 0; });
+    const spent = { dining: 0, cafe: 0, hotel: 0, attraction: 0, other: 0 };
+    scopeLogs.forEach((log) => { spent[log.category] += Number(log.amount) || 0; });
+    const plan = wholeTripBudget ? plannedBudget : planned;
+    const categories = [
+      ['dining', 'Ăn uống'], ['cafe', 'Cà phê'], ['other', 'Di chuyển & khác'],
+      ['hotel', 'Lưu trú'], ['attraction', 'Vui chơi'],
+    ] as const;
+    const entries = categories.map(([key, label]) => ({ key, label,
+      amount: budgetDisplay === 'plan' ? plan[key] : budgetDisplay === 'spent' ? spent[key] : plan[key] - spent[key],
+    }));
+    return [{ key: 'total', label: 'Tổng', amount: entries.reduce((sum, item) => sum + item.amount, 0) }, ...entries];
+  }, [activeDay, budgetDisplay, currentDayEvents, events, expenseLogs, plannedBudget, wholeTripBudget]);
 
   // Bảng ngân sách ma trận Excel theo chuẩn 5 hạng mục: ăn, cf, nghỉ ngơi, vui chơi, khác, tổng
   const budgetStats = useMemo(() => {
@@ -1024,6 +1056,7 @@ export default function GoogleCalendarWorkspace({
     setEditingLogId(null);
 
     const dayEvs = events.filter((e) => Number(e.dayNumber) === Number(targetDay));
+    setExpenseForActivity(dayEvs.some((event) => event.id === preselectedEventId));
     if (preselectedEventId) {
       const ev = dayEvs.find((e) => e.id === preselectedEventId);
       if (ev) {
@@ -1061,6 +1094,7 @@ export default function GoogleCalendarWorkspace({
   // Mở modal sửa một bản ghi chi tiêu đã có (thích sửa lúc nào cũng được!)
   const openEditExpenseLog = (log: ExpenseLogItem) => {
     if (canEditBudget === false) return;
+    setExpenseForActivity(Boolean(log.placeId && log.placeId !== 'custom'));
     setEditingLogId(log.id);
     setSelectedExpenseDay(log.dayNumber || 1);
     setSelectedPlaceId(log.placeId || 'custom');
@@ -1253,6 +1287,7 @@ export default function GoogleCalendarWorkspace({
       }
     }
 
+    setBudgetDisplay('spent');
     setExpenseModalOpen(false);
     setEditingLogId(null);
   };
@@ -1664,12 +1699,13 @@ export default function GoogleCalendarWorkspace({
     return locks?.[item.id] || (itemId ? locks?.[itemId] : undefined) || locks?.[title];
   };
 
-  const moveEventToMinute = (eventId: string, start: number, day: number) => {
+  const moveEventToMinute = (eventId: string, start: number, day: number, newDuration?: number) => {
     const event = eventsRef.current.find((item) => item.id === eventId);
     if (!event || readOnly || !isUserPro || getLockUser(event)) return false;
-    if (eventStart(event) === start && event.dayNumber === day) return true;
+    const durationMinutes = newDuration ?? event.durationMinutes;
+    if (eventStart(event) === start && event.dayNumber === day && event.durationMinutes === durationMinutes) return true;
 
-    const moved = { ...event, dayNumber: day, startHour: Math.floor(start / 60), startMinute: start % 60 };
+    const moved = { ...event, dayNumber: day, startHour: Math.floor(start / 60), startMinute: start % 60, durationMinutes };
     const nextEvents = eventsRef.current.map((item) => item.id === eventId ? moved : item);
     setEvents(nextEvents);
     eventsRef.current = nextEvents;
@@ -1687,7 +1723,7 @@ export default function GoogleCalendarWorkspace({
       timestamp: Date.now(),
     });
     notifyChanges(nextEvents, standbyListRef.current);
-    showToast('✓ Đã chuyển "' + moved.title + '" sang ' + formatCalendarTime(start) + ' · Ngày ' + day + '!');
+    showToast('✓ Đã cập nhật "' + moved.title + '" · ' + formatCalendarTime(start) + ' – ' + formatCalendarTime(Math.min(MINUTES_PER_DAY, start + durationMinutes)));
     return true;
   };
 
@@ -1698,11 +1734,17 @@ export default function GoogleCalendarWorkspace({
       setMoveTimeError('Nhập giờ hợp lệ theo định dạng HH:mm.');
       return;
     }
-    if (start > latestStart(movingEvent.durationMinutes)) {
+    const end = moveEndTime === null ? start + movingEvent.durationMinutes
+      : moveEndTime.trim() === '24:00' ? MINUTES_PER_DAY : parseCalendarTime(moveEndTime);
+    if (end === null || end <= start) {
+      setMoveTimeError('Giờ kết thúc phải sau giờ bắt đầu.');
+      return;
+    }
+    if (end > MINUTES_PER_DAY) {
       setMoveTimeError('Hoạt động phải kết thúc trước hoặc đúng 24:00.');
       return;
     }
-    if (!moveEventToMinute(movingEvent.id, start, selectedMoveDay)) {
+    if (!moveEventToMinute(movingEvent.id, start, selectedMoveDay, end - start)) {
       setMoveTimeError('Hoạt động hiện không thể đổi giờ.');
       return;
     }
@@ -1807,7 +1849,7 @@ export default function GoogleCalendarWorkspace({
   // Kéo thả trên web desktop
   const handleStartPointerDrag = (
     item: StandbyPlaceItem | CalendarEventItem,
-    type: 'event' | 'standby',
+    type: 'event' | 'standby' | 'resize',
     event: React.PointerEvent<HTMLElement>
   ) => {
     if (readOnly || !isDesktop || event.button !== 0 || pointerDragRef.current) return;
@@ -1826,10 +1868,11 @@ export default function GoogleCalendarWorkspace({
     }
 
     const { clientX, clientY, pointerId } = event;
+    const bounds = type === 'standby' ? null : event.currentTarget.getBoundingClientRect();
     const drag = {
       type, id: item.id, item, pointerId, startX: clientX, startY: clientY,
       currentX: clientX, currentY: clientY,
-      offsetY: type === 'event' ? clientY - event.currentTarget.getBoundingClientRect().top : 0,
+      offsetY: bounds ? clientY - (type === 'resize' ? bounds.bottom : bounds.top) : 0,
     };
     pointerDragRef.current = drag;
     setPointerDrag(drag);
@@ -1853,14 +1896,18 @@ export default function GoogleCalendarWorkspace({
       const track = hit?.closest('[data-testid="calendar-grid-container"]');
       const rect = track?.getBoundingClientRect();
       let minute: number | null = null;
+      let timelineDay: number | null = null;
       if (rect && drag.currentX >= rect.left + TIMELINE_GUTTER) {
+        const days = track?.getAttribute('data-timeline-days')?.split(',').map(Number) ?? [];
+        const column = Math.floor((drag.currentX - rect.left - TIMELINE_GUTTER) / (rect.width - TIMELINE_GUTTER) * days.length);
+        timelineDay = days[column] ?? null;
         const duration = 'durationMinutes' in drag.item ? drag.item.durationMinutes : drag.item.suggestedDuration || 90;
-        minute = Math.max(0, Math.min(
-          latestStart(duration),
-          Math.round((drag.currentY - rect.top - drag.offsetY) / PIXELS_PER_MINUTE)
-        ));
+        const offset = Math.round((drag.currentY - rect.top - drag.offsetY) / PIXELS_PER_MINUTE);
+        minute = drag.type === 'resize' && 'startHour' in drag.item
+          ? Math.max(eventStart(drag.item) + 1, Math.min(MINUTES_PER_DAY, offset))
+          : Math.max(0, Math.min(latestStart(duration), offset));
       }
-      return { cart, day, minute, hit };
+      return { cart, day, minute, timelineDay, hit };
     };
 
     const updatePreview = (target: ReturnType<typeof targetAtPointer>) => {
@@ -1902,14 +1949,17 @@ export default function GoogleCalendarWorkspace({
       const actions = dragActions.current;
       const title = 'title' in drag.item ? drag.item.title : drag.item.name;
       let committed = false;
-      if (!cancelled && actions.canEdit && Math.hypot(x - drag.startX, y - drag.startY) >= 3) {
-        const { cart, day, minute } = targetAtPointer({ ...drag, currentX: x, currentY: y });
-        if (cart && drag.type === 'event') {
+      if (!cancelled && actions.canEdit && Math.hypot(x - drag.startX, y - drag.startY) >= (drag.type === 'resize' ? 1 : 3)) {
+        const { cart, day, minute, timelineDay } = targetAtPointer({ ...drag, currentX: x, currentY: y });
+        if (drag.type === 'resize') {
+          const item = drag.item as CalendarEventItem;
+          if (minute !== null) committed = actions.moveEventToMinute(item.id, eventStart(item), item.dayNumber, minute - eventStart(item));
+        } else if (cart && drag.type === 'event') {
           actions.removeEventToStandby(drag.id, true);
           committed = true;
           showToast('✓ Đã đưa "' + title + '" về Giỏ chờ!');
         } else if (minute !== null || day !== null) {
-          const targetDay = day ?? activeDayRef.current;
+          const targetDay = day ?? timelineDay ?? activeDayRef.current;
           if (drag.type === 'event') {
             const item = drag.item as CalendarEventItem;
             committed = actions.moveEventToMinute(drag.id, minute ?? eventStart(item), targetDay);
@@ -2397,7 +2447,7 @@ export default function GoogleCalendarWorkspace({
             </Text>
             <Text style={{ fontSize: 11, color: '#5F6368' }}>
               {cityName} · {isUserPro
-                ? (isDesktop ? 'Kéo thả hoạt động theo phút hoặc dùng nút Đổi giờ' : 'Dùng nút Đổi giờ để chỉnh giờ và phút')
+                ? (isDesktop ? 'Kéo thẻ để đổi giờ, kéo mép dưới để chỉnh thời lượng' : 'Dùng nút Đổi giờ để chỉnh giờ và phút')
                 : 'Lịch trình chế độ xem. Nâng cấp Gói PRO để chỉnh giờ hoạt động'}
             </Text>
           </View>
@@ -2412,53 +2462,6 @@ export default function GoogleCalendarWorkspace({
             width: isDesktop ? undefined : '100%',
           }}
         >
-          {!readOnly && isOwner && onBackToCollecting && (
-            <Pressable
-              testID="btn-header-back-collecting"
-              onPress={onBackToCollecting}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: '#FFFFFF',
-                borderWidth: 1,
-                borderColor: 'rgba(27,36,32,0.18)',
-                paddingHorizontal: 12,
-                paddingVertical: 9,
-                borderRadius: 10,
-                cursor: 'pointer' as any,
-              }}
-            >
-              <Text style={{ color: '#1B2420', fontSize: 12, fontWeight: '700' }}>
-                ← Chọn thêm / bớt địa điểm vào giỏ
-              </Text>
-            </Pressable>
-          )}
-
-          {isUserPro && !readOnly && onOpenManualAdd && (
-            <Pressable
-              testID="btn-pro-add-activity"
-              onPress={onOpenManualAdd}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: '#E6F4EA',
-                borderWidth: 1,
-                borderColor: '#137333',
-                paddingHorizontal: 13,
-                paddingVertical: 9,
-                borderRadius: 10,
-                cursor: 'pointer' as any,
-              }}
-            >
-              <Plus size={14} color="#137333" />
-              <Text style={{ color: '#137333', fontSize: 12, fontWeight: '700' }}>
-                Thêm hoạt động
-              </Text>
-            </Pressable>
-          )}
-
           {onSave && (
             !isUserPro ? (
               isOwner ? (
@@ -2545,6 +2548,143 @@ export default function GoogleCalendarWorkspace({
         </View>
       </View>
 
+      {/* Day Tabs Bar */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          backgroundColor: '#FFFFFF',
+          borderBottomWidth: 1,
+          borderBottomColor: 'rgba(27,36,32,0.06)',
+          gap: 8,
+        }}
+      >
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {isDetailPage && (
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: wholeTripBudget }}
+              onPress={() => setWholeTripBudget(true)}
+              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: wholeTripBudget ? '#1A73E8' : '#F1F3F4' }}>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: wholeTripBudget ? '#FFFFFF' : '#3C4043' }}>Cả chuyến</Text>
+            </Pressable>
+          )}
+          {Array.from({ length: daysCount }, (_, i) => i + 1).map((dNum) => {
+            const isActive = activeDay === dNum && !wholeTripBudget;
+            const isHoveredTab = hoveredDayTab === dNum;
+            const dayEvCount = events.filter((e) => e.dayNumber === dNum).length;
+
+            return (
+              <View
+                key={dNum}
+                testID={`tab-day-${dNum}`}
+                // @ts-ignore
+                data-day-tab={dNum}
+                {...({ dataSet: { dayTab: String(dNum) } } as any)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: isHoveredTab
+                    ? 'rgba(26,115,232,0.2)'
+                    : isActive
+                    ? '#1A73E8'
+                    : '#F1F3F4',
+                  borderRadius: 10,
+                  borderWidth: isHoveredTab ? 2 : 1,
+                  borderStyle: isHoveredTab ? 'dashed' : 'solid',
+                  borderColor: isHoveredTab ? '#1A73E8' : isActive ? '#1A73E8' : 'rgba(27,36,32,0.08)',
+                  paddingLeft: 12,
+                  paddingRight: daysCount > 1 && !readOnly ? 6 : 12,
+                  paddingVertical: 7,
+                }}
+              >
+                <Pressable
+                  testID={`tab-day-${dNum}`}
+                  onPress={() => { setActiveDay(dNum); setWholeTripBudget(false); }}
+                  style={{ cursor: 'pointer' as any }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: isActive ? '#FFFFFF' : '#3C4043',
+                    }}
+                  >
+                    Ngày {dNum} ({dayEvCount})
+                  </Text>
+                </Pressable>
+
+                {daysCount > 1 && !readOnly && (
+                  <Pressable
+                    onPress={() => handleRemoveDay(dNum)}
+                    style={{
+                      marginLeft: 6,
+                      padding: 2,
+                      borderRadius: 4,
+                      backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
+                      cursor: 'pointer' as any,
+                    }}
+                  >
+                    <X size={11} color={isActive ? '#FFFFFF' : '#5F6368'} />
+                  </Pressable>
+                )}
+              </View>
+            );
+          })}
+
+          {!readOnly && (
+            <Pressable
+              testID="btn-add-day-workspace"
+              onPress={handleAddDay}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: '#FFFFFF',
+                borderWidth: 1,
+                borderColor: '#1A73E8',
+                borderStyle: 'dashed',
+                cursor: 'pointer' as any,
+              }}
+            >
+              <Plus size={12} color="#1A73E8" />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Thêm ngày</Text>
+            </Pressable>
+          )}
+        </ScrollView>
+      </View>
+
+      {isDetailPage && (
+        <View testID="trip-budget-strip" style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8, backgroundColor: '#E8F3F7' }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            {([
+              ['plan', 'Dự định'], ['spent', 'Đã chi'], ['remaining', 'Còn lại'],
+            ] as const).map(([value, label]) => (
+              <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: budgetDisplay === value }}
+                onPress={() => setBudgetDisplay(value)}
+                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
+                  backgroundColor: budgetDisplay === value ? '#0F4C5C' : '#FFFFFF' }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: budgetDisplay === value ? '#FFFFFF' : '#0F4C5C' }}>{label}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {budgetStrip.map(({ key, label, amount }) => (
+              <View key={key} style={{ minWidth: 110, padding: 10, borderRadius: 10,
+                backgroundColor: key === 'total' ? '#0F4C5C' : '#FFFFFF' }}>
+                <Text style={{ fontSize: 11, color: key === 'total' ? '#FFFFFF' : '#465B52' }}>{label}</Text>
+                <Text testID={'trip-budget-' + key} style={{ fontSize: 14, fontWeight: '800', color: key === 'total' ? '#FFFFFF' : '#0F4C5C' }}>
+                  {amount.toLocaleString('vi-VN')} đ
+                </Text>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
       {/* ── KHUNG CHÍNH SPLIT-VIEW (2 CỘT) ── */}
       <View
         style={{
@@ -2567,108 +2707,6 @@ export default function GoogleCalendarWorkspace({
             flexDirection: 'column',
           }}
         >
-          {/* Day Tabs Bar */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              paddingHorizontal: 16,
-              paddingVertical: 10,
-              backgroundColor: '#FFFFFF',
-              borderBottomWidth: 1,
-              borderBottomColor: 'rgba(27,36,32,0.06)',
-              gap: 8,
-            }}
-          >
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {Array.from({ length: daysCount }, (_, i) => i + 1).map((dNum) => {
-                const isActive = activeDay === dNum;
-                const isHoveredTab = hoveredDayTab === dNum;
-                const dayEvCount = events.filter((e) => e.dayNumber === dNum).length;
-
-                return (
-                  <View
-                    key={dNum}
-                    testID={`tab-day-${dNum}`}
-                    // @ts-ignore
-                    data-day-tab={dNum}
-                    {...({ dataSet: { dayTab: String(dNum) } } as any)}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      backgroundColor: isHoveredTab
-                        ? 'rgba(26,115,232,0.2)'
-                        : isActive
-                        ? '#1A73E8'
-                        : '#F1F3F4',
-                      borderRadius: 10,
-                      borderWidth: isHoveredTab ? 2 : 1,
-                      borderStyle: isHoveredTab ? 'dashed' : 'solid',
-                      borderColor: isHoveredTab ? '#1A73E8' : isActive ? '#1A73E8' : 'rgba(27,36,32,0.08)',
-                      paddingLeft: 12,
-                      paddingRight: daysCount > 1 && !readOnly ? 6 : 12,
-                      paddingVertical: 7,
-                    }}
-                  >
-                    <Pressable
-                      testID={`tab-day-${dNum}`}
-                      onPress={() => setActiveDay(dNum)}
-                      style={{ cursor: 'pointer' as any }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: '800',
-                          color: isActive ? '#FFFFFF' : '#3C4043',
-                        }}
-                      >
-                        Ngày {dNum} ({dayEvCount})
-                      </Text>
-                    </Pressable>
-
-                    {daysCount > 1 && !readOnly && (
-                      <Pressable
-                        onPress={() => handleRemoveDay(dNum)}
-                        style={{
-                          marginLeft: 6,
-                          padding: 2,
-                          borderRadius: 4,
-                          backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
-                          cursor: 'pointer' as any,
-                        }}
-                      >
-                        <X size={11} color={isActive ? '#FFFFFF' : '#5F6368'} />
-                      </Pressable>
-                    )}
-                  </View>
-                );
-              })}
-
-              {!readOnly && (
-                <Pressable
-                  testID="btn-add-day-workspace"
-                  onPress={handleAddDay}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 4,
-                    paddingHorizontal: 12,
-                    paddingVertical: 7,
-                    borderRadius: 10,
-                    backgroundColor: '#FFFFFF',
-                    borderWidth: 1,
-                    borderColor: '#1A73E8',
-                    borderStyle: 'dashed',
-                    cursor: 'pointer' as any,
-                  }}
-                >
-                  <Plus size={12} color="#1A73E8" />
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Thêm ngày</Text>
-                </Pressable>
-              )}
-            </ScrollView>
-          </View>
-
           {/* Bản đồ Map View: Luôn hiển thị bản đồ trực quan Leaflet cả trên Web & Mobile Viewport */}
           <View
             testID="mobile-route-map-card"
@@ -2799,7 +2837,7 @@ export default function GoogleCalendarWorkspace({
                     }}
                   >
                     <Text style={{ fontSize: 11, color: '#5F6368', textAlign: 'center' }}>
-                      💡 Ngày {activeDay} chưa có địa điểm nào trên lịch trình. Hãy kéo thả địa điểm từ giỏ chờ hoặc bấm "+ Thêm hoạt động" để bắt đầu!
+                      Ngày {activeDay} chưa có hoạt động. Kéo địa điểm từ Giỏ chờ để xếp lịch.
                     </Text>
                   </View>
                 )}
@@ -3028,12 +3066,12 @@ export default function GoogleCalendarWorkspace({
                 >
                   <Sparkles size={12} color="#8430CE" />
                   <Text style={{ fontSize: 11, fontWeight: '800', color: '#8430CE' }}>
-                    ✨ AI tự động xếp lịch thông minh
+                    Xếp nhanh theo khoảng cách
                   </Text>
                 </Pressable>
               )}
 
-              {!readOnly && (
+              {!readOnly && !isDetailPage && !onBackToCollecting && (
                 <Pressable
                   testID="btn-open-cart-add-options-left"
                   onPress={handleLoadMoreStandbyPlaces}
@@ -3079,7 +3117,7 @@ export default function GoogleCalendarWorkspace({
                 <Text style={{ fontSize: 11, color: '#5F6368', textAlign: 'center' }}>
                   Kéo thẻ từ lịch trình thả về đây nếu bạn muốn chuyển lại giỏ chờ.
                 </Text>
-                {!readOnly && (
+                {!readOnly && !isDetailPage && !onBackToCollecting && (
                   <Pressable
                     testID="btn-open-cart-add-options-empty"
                     onPress={handleLoadMoreStandbyPlaces}
@@ -3252,15 +3290,41 @@ export default function GoogleCalendarWorkspace({
                 borderBottomColor: 'rgba(27,36,32,0.06)',
                 flexDirection: 'row',
                 alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
                 justifyContent: 'space-between',
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Clock size={16} color="#1A73E8" />
                 <Text style={{ fontSize: 14, fontWeight: '800', color: '#202124' }}>
-                  Lịch trình chi tiết · Ngày {activeDay}
+                  {timelineDays.length > 1 ? 'Lịch trình cả chuyến' : `Lịch trình chi tiết · Ngày ${activeDay}`}
                 </Text>
               </View>
+
+              {isUserPro && !readOnly && onOpenManualAdd && (
+                <Pressable
+                  testID="btn-pro-add-activity"
+                  onPress={() => setAddActivityOpen(true)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    backgroundColor: '#E6F4EA',
+                    borderWidth: 1,
+                    borderColor: '#137333',
+                    paddingHorizontal: 13,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    cursor: 'pointer' as any,
+                  }}
+                >
+                  <Plus size={14} color="#137333" />
+                  <Text style={{ color: '#137333', fontSize: 12, fontWeight: '700' }}>
+                    Thêm hoạt động
+                  </Text>
+                </Pressable>
+              )}
 
               {selectedPlaceToPlace && (
                 <View
@@ -3333,6 +3397,15 @@ export default function GoogleCalendarWorkspace({
             )}
 
             {/* Timeline: trục tung theo phút, thẻ trùng giờ chia cột */}
+            {timelineDays.length > 1 && (
+              <View style={{ marginHorizontal: 14, paddingLeft: TIMELINE_GUTTER, flexDirection: 'row' }}>
+                {timelineDays.map((day) => (
+                  <Text key={day} numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '800', color: '#0F4C5C' }}>
+                    Ngày {day}
+                  </Text>
+                ))}
+              </View>
+            )}
             <ScrollView
               ref={timelineScroll}
               testID="calendar-time-grid"
@@ -3341,7 +3414,8 @@ export default function GoogleCalendarWorkspace({
               style={{ maxHeight: isDesktop ? 520 : 480, marginHorizontal: 14 }}
               contentContainerStyle={{ paddingBottom: 18 }}
             >
-              <View testID="calendar-grid-container" style={{ height: (lastTimelineMinute - firstTimelineMinute) * PIXELS_PER_MINUTE }}>
+              <View testID="calendar-grid-container" {...({ dataSet: { timelineDays: timelineDays.join(',') } } as any)}
+                style={{ height: (lastTimelineMinute - firstTimelineMinute) * PIXELS_PER_MINUTE }}>
                 {displayedHours.map((hour) => {
                   const selected = selectedTargetHour === hour;
                   return (
@@ -3351,7 +3425,7 @@ export default function GoogleCalendarWorkspace({
                       accessibilityRole="button"
                       accessibilityLabel={'Chọn ' + formatCalendarTime(hour * 60)}
                       accessibilityState={{ selected }}
-                      disabled={readOnly || !isUserPro}
+                      disabled={readOnly || !isUserPro || timelineDays.length > 1}
                       onPress={() => {
                         if (selectedPlaceToPlace) {
                           const added = addPlaceToCalendar(selectedPlaceToPlace, hour * 60, true);
@@ -3379,11 +3453,12 @@ export default function GoogleCalendarWorkspace({
                 })}
 
                 <View pointerEvents="box-none" style={{ position: 'absolute', left: TIMELINE_GUTTER, top: 0, right: 0, bottom: 0 }}>
-                  {timelineTiles.map(({ event, start, end, lane, laneCount }) => {
+                  {timelineTiles.map(({ event, start, end, lane, laneCount, dayIndex }) => {
                     const colors = CATEGORY_COLORS[event.category] || CATEGORY_COLORS.default;
-                    const height = (end - start) * PIXELS_PER_MINUTE;
+                    const resizing = pointerDrag?.type === 'resize' && pointerDrag.id === event.id && hoveredMinute !== null;
+                    const height = ((resizing ? hoveredMinute : end) - start) * PIXELS_PER_MINUTE;
                     const startTime = formatCalendarTime(eventStart(event));
-                    const endTime = formatCalendarTime(Math.min(MINUTES_PER_DAY, eventStart(event) + event.durationMinutes));
+                    const endTime = formatCalendarTime(resizing ? hoveredMinute : Math.min(MINUTES_PER_DAY, eventStart(event) + event.durationMinutes));
                     const lockUserId = getLockUser(event);
                     const lockName = lockUserId && (onlineMembersRef.current?.find((member) => member.user_id === lockUserId)?.display_name || 'Thành viên');
                     const canMove = !readOnly && isUserPro && !lockUserId;
@@ -3404,8 +3479,8 @@ export default function GoogleCalendarWorkspace({
                         style={{
                           position: 'absolute',
                           top: (start - firstTimelineMinute) * PIXELS_PER_MINUTE,
-                          left: lane * 100 / laneCount + '%',
-                          width: 100 / laneCount + '%',
+                          left: (dayIndex + lane / laneCount) * 100 / timelineDays.length + '%',
+                          width: 100 / (laneCount * timelineDays.length) + '%',
                           height,
                           paddingRight: 3,
                           cursor: canMove && isDesktop ? 'grab' : 'default',
@@ -3462,6 +3537,20 @@ export default function GoogleCalendarWorkspace({
                               <Text style={{ color: colors.text, fontSize: 10, fontWeight: '800' }}>Đổi giờ</Text>
                             )}
                           </Pressable>
+                        )}
+                        {canMove && isDesktop && (
+                          <View
+                            testID={'resize-event-' + event.id}
+                            // @ts-ignore react-native-web pointer events
+                            onPointerDown={(pointer: React.PointerEvent<HTMLElement>) => {
+                              pointer.stopPropagation();
+                              handleStartPointerDrag(event, 'resize', pointer);
+                            }}
+                            style={{ position: 'absolute', left: 5, right: 6, bottom: 0, height: Math.min(7, height),
+                              alignItems: 'center', justifyContent: 'center', cursor: 'ns-resize' } as any}
+                          >
+                            <View pointerEvents="none" style={{ width: 20, height: 2, backgroundColor: colors.border, borderRadius: 2 }} />
+                          </View>
                         )}
                       </View>
                     );
@@ -3681,7 +3770,7 @@ export default function GoogleCalendarWorkspace({
                   </View>
 
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    {!readOnly && (
+                    {!readOnly && !isDetailPage && !onBackToCollecting && (
                       <Pressable
                         testID="btn-open-cart-add-options-bottom"
                         onPress={handleLoadMoreStandbyPlaces}
@@ -3725,7 +3814,7 @@ export default function GoogleCalendarWorkspace({
                       >
                         <Sparkles size={12} color="#8430CE" />
                         <Text style={{ fontSize: 11, fontWeight: '800', color: '#8430CE' }}>
-                          ⚡ AI Tối ưu lịch trình
+                          Xếp nhanh theo khoảng cách
                         </Text>
                       </Pressable>
                     )}
@@ -3765,7 +3854,7 @@ export default function GoogleCalendarWorkspace({
                     <Text style={{ fontSize: 11, color: '#5F6368', fontWeight: '500' }}>
                       🎉 Đã xếp toàn bộ địa điểm vào Lịch trình! Kéo sự kiện từ lịch thả vào đây nếu muốn đưa lại giỏ chờ.
                     </Text>
-                    {!readOnly && (
+                    {!readOnly && !isDetailPage && !onBackToCollecting && (
                       <Pressable
                         testID="btn-load-more-standby"
                         onPress={handleLoadMoreStandbyPlaces}
@@ -4470,7 +4559,7 @@ export default function GoogleCalendarWorkspace({
                   style={{
                     width: '100%',
                     maxWidth: 440,
-                    height: (Platform.OS === 'web' ? '78vh' : Math.min(windowHeight * 0.78, 580)) as any,
+                    height: (expenseForActivity ? Math.min(windowHeight * 0.76, 390) : Platform.OS === 'web' ? '78vh' : Math.min(windowHeight * 0.78, 580)) as any,
                     maxHeight: (Platform.OS === 'web' ? '80vh' : Math.min(windowHeight * 0.80, 600)) as any,
                     backgroundColor: '#FFFFFF',
                     borderRadius: 20,
@@ -4523,6 +4612,9 @@ export default function GoogleCalendarWorkspace({
                     nestedScrollEnabled={true}
                     scrollEventThrottle={16}
                   >
+                    {expenseForActivity ? (
+                      <Text style={{ color: '#5F6368', fontSize: 12 }}>{customPlaceName} · Ngày {selectedExpenseDay}</Text>
+                    ) : <>
                     {/* BƯỚC 1: CLICK VÔ NGÀY NÀO */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
@@ -4789,10 +4881,11 @@ export default function GoogleCalendarWorkspace({
                       );
                     })()}
 
+                    </>}
                     {/* BƯỚC 4: NHẬP TIỀN VÔ */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
-                        💵 Bước 4: Nhập số tiền thực tế (VND):
+                        {expenseForActivity ? 'Số tiền thực tế (VND)' : '💵 Bước 4: Nhập số tiền thực tế (VND):'}
                       </Text>
                       <TextInput
                         testID="input-expense-amount"
@@ -5244,6 +5337,28 @@ export default function GoogleCalendarWorkspace({
         </View>
       </View>
 
+      {addActivityOpen && (
+        <Modal transparent animationType="fade" onRequestClose={() => setAddActivityOpen(false)}>
+          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 12, width: '100%', maxWidth: 420 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 16, fontWeight: '800' }}>Thêm hoạt động</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setAddActivityOpen(false)}><X size={20} /></Pressable>
+              </View>
+              {[
+                { label: 'Thêm địa điểm từ link Google Maps', action: onOpenManualAdd },
+                { label: 'Thêm địa điểm từ ViVu Map', action: onBackToCollecting },
+              ].filter((option) => option.action).map(({ label, action }) => (
+                <Pressable key={label} accessibilityRole="button" onPress={() => { setAddActivityOpen(false); action?.(); }}
+                  style={{ padding: 12, borderRadius: 8, backgroundColor: '#E8F0F2' }}>
+                  <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        </Modal>
+      )}
+
       {movingEvent && (
         <Modal transparent animationType="fade" onRequestClose={() => setMovingEvent(null)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -5295,6 +5410,17 @@ export default function GoogleCalendarWorkspace({
                         setMoveTime(time);
                         setMoveTimeError('');
                       }}
+                      onSubmitEditing={submitMoveTime}
+                      style={{ padding: 10, borderWidth: 1, borderColor: '#DADCE0', borderRadius: 8, color: '#202124' }}
+                    />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#3C4043' }}>Giờ kết thúc (HH:mm)</Text>
+                    <TextInput
+                      testID="calendar-move-end-time"
+                      accessibilityLabel="Giờ kết thúc (HH:mm)"
+                      maxLength={5}
+                      selectTextOnFocus
+                      value={moveEndTime ?? formatCalendarTime(Math.min(MINUTES_PER_DAY, (parseCalendarTime(moveTime) ?? eventStart(movingEvent)) + movingEvent.durationMinutes))}
+                      onChangeText={(time) => { setMoveEndTime(time); setMoveTimeError(''); }}
                       onSubmitEditing={submitMoveTime}
                       style={{ padding: 10, borderWidth: 1, borderColor: '#DADCE0', borderRadius: 8, color: '#202124' }}
                     />
@@ -5419,7 +5545,7 @@ export default function GoogleCalendarWorkspace({
           </div>
           <div style={{ fontSize: 10, color: '#1A73E8', fontWeight: 700 }}>
             {hoveredMinute !== null
-              ? `Thả vào ${formatCalendarTime(hoveredMinute)}`
+              ? `${pointerDrag.type === 'resize' ? 'Kết thúc lúc' : 'Thả vào'} ${formatCalendarTime(hoveredMinute)}`
               : hoveredCartZone
               ? '👉 Thả về Giỏ chờ'
               : hoveredDayTab
