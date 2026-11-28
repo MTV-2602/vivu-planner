@@ -428,6 +428,7 @@ export default function GoogleCalendarWorkspace({
 }: GoogleCalendarWorkspaceProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
+  const expandDetailMap = isDetailPage && isDesktop;
 
   const [activeDay, setActiveDay] = useState(1);
   const mapFrameRef = useRef<HTMLIFrameElement>(null);
@@ -2629,7 +2630,7 @@ export default function GoogleCalendarWorkspace({
       <View
         style={{
           flexDirection: isDesktop ? 'row' : 'column',
-          minHeight: showTimeline ? 760 : undefined,
+          minHeight: showTimeline || (expandDetailMap && showRouteMap) ? 760 : undefined,
         }}
       >
         {showTripActions && tripActions && (
@@ -2664,6 +2665,7 @@ export default function GoogleCalendarWorkspace({
               Platform.OS === 'web'
                 ? {
                     width: '100%',
+                    flexGrow: expandDetailMap ? 1 : undefined,
                     backgroundColor: WEB_THEME.page,
                   }
                 : {
@@ -2722,7 +2724,9 @@ export default function GoogleCalendarWorkspace({
                   srcDoc={mapIframeHTML}
                   style={{
                     width: '100%',
-                    height: isDesktop && !showTimeline ? 540 : windowWidth < 640 ? 260 : 320,
+                    flex: expandDetailMap ? 1 : undefined,
+                    minHeight: expandDetailMap ? 540 : undefined,
+                    height: expandDetailMap ? undefined : isDesktop && !showTimeline ? 540 : windowWidth < 640 ? 260 : 320,
                     border: 'none',
                     display: 'block',
                   }}

@@ -362,7 +362,7 @@ export default function TripWizard() {
   const [hoveredPoolPlaceId, setHoveredPoolPlaceId] = useState<string | null>(null);
   const [isCartSheetOpen, setIsCartSheetOpen] = useState(false);
   const cartTouchStartY = useRef<number>(0);
-  const cartMapIframeRef = useRef<any>(null);
+  const cartMapIframeRef = useRef<HTMLIFrameElement>(null);
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const isLargeScreen = windowWidth >= 900;
@@ -577,7 +577,7 @@ export default function TripWizard() {
       cartItemsRef.current = serverCart;
       setCartItems(prev => (JSON.stringify(prev) === JSON.stringify(serverCart) ? prev : serverCart));
     }
-    if (Array.isArray(snap.pregen_places) && snap.pregen_places.length > 0) {
+    if (Array.isArray(snap.pregen_places)) {
       const serverPlaces = snap.pregen_places;
       setPregenPlaces(prev => (JSON.stringify(prev) === JSON.stringify(serverPlaces) ? prev : serverPlaces));
     }
@@ -1122,7 +1122,7 @@ export default function TripWizard() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const handleMapMessage = (e: MessageEvent) => {
-      if (!e.data || typeof e.data !== 'object') return;
+      if (e.source !== cartMapIframeRef.current?.contentWindow || !e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'MAP_TOGGLE_CART' && e.data.placeId) {
         const target = deduplicatedPool.find((p: any) => p.id === e.data.placeId);
         if (target) {
@@ -1136,17 +1136,19 @@ export default function TripWizard() {
     return () => window.removeEventListener('message', handleMapMessage);
   }, [deduplicatedPool]);
 
+  const cartMapSelectedIds = useMemo(() => filteredPoolPlaces.filter((p) =>
+      cartItems.some((it) =>
+        it.place.id === p.id ||
+        (normalizePlaceKey(it.place.name) === normalizePlaceKey(p.name) && it.place.category === p.category)
+      )).map(p => p.id), [filteredPoolPlaces, cartItems]);
+  const syncCartMapSelection = useCallback(() => {
+    cartMapIframeRef.current?.contentWindow?.postMessage({ type: 'SYNC_CART_SELECTION', ids: cartMapSelectedIds }, '*');
+  }, [cartMapSelectedIds]);
+  useEffect(syncCartMapSelection, [syncCartMapSelection]);
+
   // ── HTML GOOGLE MAPS TILES CHO BƯỚC 4A (KHO GỢI Ý & GIỎ HÀNG) ──
   const cartMapIframeHTML = useMemo(() => {
     const validPlaces = filteredPoolPlaces.filter((p: any) => p.lat && p.lng);
-    const cartIds = new Set<string>();
-    filteredPoolPlaces.forEach((p) => {
-      const match = cartItems.find((it) =>
-        it.place.id === p.id ||
-        (normalizePlaceKey(it.place.name) === normalizePlaceKey(p.name) && it.place.category === p.category)
-      );
-      if (match) cartIds.add(p.id);
-    });
     const center = getCityCenterCoords(destinationCity);
 
     return `<!DOCTYPE html>
@@ -1174,6 +1176,7 @@ export default function TripWizard() {
       z-index: 9999 !important;
     }
     .pin-badge {
+      display: none;
       position: absolute;
       top: -4px;
       right: -4px;
@@ -1189,6 +1192,10 @@ export default function TripWizard() {
       justify-content: center;
       border: 1.5px solid white;
     }
+    .map-pin.in-cart { --pin-bg: #137333; }
+    .map-pin.in-cart .pin-badge { display: block; }
+    .cart-toggle { width:100%; padding:7px 10px; border-radius:8px; border:none; cursor:pointer; font-weight:800; font-size:11px; background:#0c77b0; color:#fff; }
+    .cart-toggle.in-cart { background:#E6F4EA; color:#137333; }
     .leaflet-popup-content-wrapper {
       border-radius: 14px;
       box-shadow: 0 8px 24px rgba(0,0,0,0.2);
@@ -1212,10 +1219,19 @@ export default function TripWizard() {
       attribution: '© Google Maps'
     }).addTo(map);
 
-    var markersMap = {};
+    var markersMap = new Map();
     var places = ${JSON.stringify(validPlaces.map(place => ({ ...place, is_pro_local_data: isProLocalPlace(place), displayPrice: formatPlacePrice(place) }))).replace(/</g, '\\u003c')};
-    var cartIds = ${JSON.stringify(Array.from(cartIds))};
-    var cartSet = new Set(cartIds);
+    var cartSet = new Set();
+
+    function syncMarker(marker, id) {
+      var inCart = cartSet.has(id);
+      marker.getElement()?.querySelector('.map-pin')?.classList.toggle('in-cart', inCart);
+      var button = marker.getPopup()?.getElement()?.querySelector('.cart-toggle');
+      if (button) {
+        button.classList.toggle('in-cart', inCart);
+        button.textContent = inCart ? '✓ Đã trong giỏ (Bấm để bỏ)' : '+ Thêm vào giỏ';
+      }
+    }
 
     var categoryColors = {
       dining: '#EA4335',
@@ -1253,15 +1269,14 @@ export default function TripWizard() {
 
     places.forEach(function(p) {
       if (!p.lat || !p.lng) return;
-      var inCart = cartSet.has(p.id);
       var cat = (p.category || 'default').toLowerCase();
       var color = categoryColors[cat] || categoryColors.default;
       var icon = categoryIcons[cat] || categoryIcons.default;
       var costFormatted = p.displayPrice;
 
-      var html = '<div class="map-pin" style="width:34px; height:34px; background:' + (inCart ? '#137333' : color) + '; border:2.5px solid white;">' +
+      var html = '<div class="map-pin" style="width:34px; height:34px; background-color:var(--pin-bg,' + color + '); border:2.5px solid white;">' +
         '<span style="font-size:14px;">' + icon + '</span>' +
-        (inCart ? '<span class="pin-badge">✓</span>' : '') +
+        '<span class="pin-badge">✓</span>' +
         '</div>';
 
       var customIcon = L.divIcon({
@@ -1273,7 +1288,7 @@ export default function TripWizard() {
       });
 
       var marker = L.marker([p.lat, p.lng], { icon: customIcon }).addTo(map);
-      markersMap[p.id] = marker;
+      markersMap.set(p.id, marker);
       bounds.push([p.lat, p.lng]);
 
       var popupHtml = '<div style="padding:12px; min-width:210px; max-width:260px;">' +
@@ -1282,12 +1297,17 @@ export default function TripWizard() {
         '<div style="font-size:13px; font-weight:800; color:#202124; margin-bottom:4px;">' + p.name + '</div>' +
         '<div style="font-size:11px; font-weight:800; color:#137333; margin-bottom:4px;">' + costFormatted + '</div>' +
         (p.address ? '<div style="font-size:10px; color:#5F6368; margin-bottom:8px;">📍 ' + p.address + '</div>' : '') +
-        '<button onclick="window.parent.postMessage({ type: \\'MAP_TOGGLE_CART\\', placeId: \\'' + p.id + '\\' }, \\'*\\')" style="width:100%; padding:7px 10px; border-radius:8px; border:none; cursor:pointer; font-weight:800; font-size:11px; background:' + (inCart ? '#E6F4EA' : '#0c77b0') + '; color:' + (inCart ? '#137333' : '#FFFFFF') + ';">' +
-        (inCart ? '✓ Đã trong giỏ (Bấm để bỏ)' : '+ Thêm vào giỏ') +
-        '</button>' +
+        '<button type="button" class="cart-toggle">+ Thêm vào giỏ</button>' +
         '</div>';
 
       marker.bindPopup(popupHtml);
+      marker.on('popupopen', function(event) {
+        var button = event.popup.getElement().querySelector('.cart-toggle');
+        button.onclick = function() {
+          window.parent.postMessage({ type: 'MAP_TOGGLE_CART', placeId: p.id }, '*');
+        };
+        syncMarker(marker, p.id);
+      });
 
       marker.on('mouseover', function() {
         window.parent.postMessage({ type: 'MAP_HOVER_PLACE', placeId: p.id }, '*');
@@ -1300,9 +1320,12 @@ export default function TripWizard() {
 
     // Lắng nghe lệnh từ React Native (highlight place khi hover card)
     window.addEventListener('message', function(e) {
-      if (!e.data || typeof e.data !== 'object') return;
-      if (e.data.type === 'PAN_TO_PLACE' && e.data.placeId) {
-        var m = markersMap[e.data.placeId];
+      if (e.source !== window.parent || !e.data || typeof e.data !== 'object') return;
+      if (e.data.type === 'SYNC_CART_SELECTION' && Array.isArray(e.data.ids)) {
+        cartSet = new Set(e.data.ids);
+        markersMap.forEach(syncMarker);
+      } else if (e.data.type === 'PAN_TO_PLACE' && e.data.placeId) {
+        var m = markersMap.get(e.data.placeId);
         if (m) {
           map.panTo(m.getLatLng(), { animate: true, duration: 0.6 });
           m.openPopup();
@@ -1312,7 +1335,7 @@ export default function TripWizard() {
   </script>
 </body>
 </html>`;
-  }, [filteredPoolPlaces, cartItems, destinationCity]);
+  }, [filteredPoolPlaces, destinationCity]);
 
   const handleDragStart = (placeId: string, e: any) => {
     setDraggedPlaceId(placeId);
@@ -1914,7 +1937,7 @@ export default function TripWizard() {
                               </Text>
                               <View className="px-2 py-0.5 rounded-full bg-brand-primary/10 border border-brand-primary/20 shrink-0">
                                 <Text className="text-[10px] font-bold text-brand-primary">
-                                  {`⚡ Còn ${paymentStatus?.remainingTrips ?? 0} lượt Pro`}
+                                  {paymentStatus?.annualUntil ? '👑 Pro không giới hạn' : `⚡ Còn ${remainingTrips} lượt Pro`}
                                 </Text>
                               </View>
                             </View>
@@ -2398,7 +2421,9 @@ export default function TripWizard() {
                                   {Platform.OS === 'web' ? (
                                     <iframe
                                       ref={cartMapIframeRef}
+                                      title="Bản đồ Gợi ý"
                                       srcDoc={cartMapIframeHTML}
+                                      onLoad={syncCartMapSelection}
                                       style={{
                                         width: '100%',
                                         height: effectiveMode === 'map' ? 620 : 530,

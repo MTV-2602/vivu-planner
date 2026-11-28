@@ -5,6 +5,7 @@ import { createRateLimiter } from '../../middleware/rateLimiter';
 import { getSupabaseUserClient, supabaseAdmin } from '../../config/supabase';
 import { broadcastRealtime } from '../../utils/realtime';
 import { getCityCoordinates, searchPlaces, PlaceCandidate, fetchCandidatePlacesForCity } from '../places/places.service';
+import { filterSavedPlaceSuggestions, getPhanThietPoolScope } from '../places/phanThietPlaces';
 import { getDefaultPlacesForCity } from '../places/defaultPlaces';
 import { geocodeOnline } from '../places/geocoding.service';
 import { getWeatherForecast } from '../weather/weather.service';
@@ -1347,7 +1348,9 @@ router.get('/:id', requireAuth, async (req: any, res: Response) => {
 
     return res.json({
       ...trip,
-      preferences: responsePrefs,
+      preferences: trip.status === TripStatus.DRAFT && Array.isArray(responsePrefs?.pregen_places)
+        ? { ...responsePrefs, pregen_places: filterSavedPlaceSuggestions(trip.destination_city || '', responsePrefs.pregen_places) }
+        : responsePrefs,
       is_ai_pro: isTripPro,
       days: daysWithItems,
       revisions: revisions || [],
@@ -1388,7 +1391,7 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
       num_places
     } = req.body;
 
-    if (!destination_city) {
+    if (typeof destination_city !== 'string' || !destination_city.trim()) {
       return res.status(400).json({ error: 'Thiếu thông tin thành phố điểm đến' });
     }
 
@@ -1414,12 +1417,13 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
     const isPro = requestsPro && hasProAccess;
 
     const isCart = Boolean(mode === 'cart' || (cart_items && Array.isArray(cart_items) && cart_items.length > 0) || is_cart_mode === true);
-    const cityCoords = getCityCoordinates(destination_city);
+    const phanThietScope = getPhanThietPoolScope(destination_city);
+    const cityCoords = phanThietScope?.center ?? getCityCoordinates(destination_city);
 
     let partnerRichPlaces: any[] = [];
     if (isPro) {
       const relevantPartners = await getRelevantPartners(
-        destination_city,
+        phanThietScope ? 'Phan Thiết' : destination_city,
         cityCoords.lat,
         cityCoords.lng,
         preferences || {},
@@ -1496,7 +1500,7 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
   } catch (error: any) {
     console.error('[pregen-places error]:', error.message);
     const destCity = req.body?.destination_city || 'Hồ Chí Minh';
-    const cityCoords = getCityCoordinates(destCity);
+    const cityCoords = getPhanThietPoolScope(destCity)?.center ?? getCityCoordinates(destCity);
     const fallbackPlaces = buildRichPlacesFallback(
       destCity,
       Number(req.body?.days_count) || 2,
@@ -4761,7 +4765,7 @@ router.get('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
         : (Array.isArray(breakdownCart) ? breakdownCart : []));
 
     const workspaceStage = prefs.workspace_stage || 'collecting';
-    const pregenPlaces = prefs.pregen_places || [];
+    const pregenPlaces = filterSavedPlaceSuggestions(trip.destination_city || '', prefs.pregen_places);
     const tombstones = asObject(prefs.cart_tombstones);
     const version = Number(prefs.cart_version) || 0;
 
@@ -4876,7 +4880,7 @@ router.put('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
           cart_tombstones: next.tombstones,
           workspace_stage: workspaceStage,
           cart_version: version,
-          ...(hasPregen ? { pregen_places: body.pregen_places } : {})
+          ...(hasPregen ? { pregen_places: filterSavedPlaceSuggestions(access.trip.destination_city || '', body.pregen_places) } : {})
         };
 
         const currentBreakdown = asObject(fresh.budget_breakdown);
@@ -4892,7 +4896,7 @@ router.put('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
             mergedCart: next.cart,
             tombstones: next.tombstones,
             workspaceStage,
-            pregenPlaces: Array.isArray(updatedPreferences.pregen_places) ? updatedPreferences.pregen_places : [],
+            pregenPlaces: filterSavedPlaceSuggestions(access.trip.destination_city || '', updatedPreferences.pregen_places),
             version
           }
         };

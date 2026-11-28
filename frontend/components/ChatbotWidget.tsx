@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useContext } from 'react';
 import {
   View, Text, ScrollView, Pressable, TextInput,
-  ActivityIndicator, Platform, useWindowDimensions
+  ActivityIndicator, Linking, Platform, useWindowDimensions
 } from 'react-native';
 import { MessageSquare, Send, Sparkles, X, Bot, User } from 'lucide-react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -13,6 +13,8 @@ interface ChatMessage {
   role: 'user' | 'model';
   content: string;
 }
+
+const SOURCES_SEPARATOR = '\n\nNguồn tham khảo:\n';
 
 export function ChatbotWidget() {
   const { tripId, isOpen, setIsOpen } = useChatbot();
@@ -29,7 +31,7 @@ export function ChatbotWidget() {
   const setDefaultWelcomeMessage = () => setMessages([{
     role: 'model',
     content: tripId
-      ? 'Tôi có thể giải đáp về lịch trình và ngân sách của chuyến đi này hoặc hướng dẫn bạn tự thao tác.'
+      ? 'Hỏi tôi về lịch trình, ngân sách, thực đơn hoặc giá tham khảo ở các điểm trong chuyến đi.'
       : 'Tôi có thể tư vấn hành trình, gợi ý điểm ăn chơi hoặc giải đáp thắc mắc về du lịch Việt Nam.',
   }]);
 
@@ -107,7 +109,7 @@ export function ChatbotWidget() {
       const response = await api.post(endpoint, {
         message: userMessage,
         history,
-      });
+      }, { timeout: 35000 });
 
       if (currentTripId.current !== tripId) return;
       if (!response.data?.success) throw new Error('Response unsuccessful');
@@ -210,7 +212,7 @@ export function ChatbotWidget() {
             >
               <Sparkles size={11} color="#FFF2E0" />
               <Text className="text-[10px] text-white font-bold" style={{ color: '#FFF2E0' }}>
-                Hỏi về lịch trình và các khoản chi đã ghi
+                Hỏi về lịch trình, chi tiêu, món ăn và giá tham khảo
               </Text>
             </View>
           )}
@@ -223,6 +225,8 @@ export function ChatbotWidget() {
           >
             {messages.map((msg, index) => {
               const isModel = msg.role === 'model';
+              const [content, sourceText] = isModel ? msg.content.split(SOURCES_SEPARATOR, 2) : [msg.content];
+              const sources = sourceText?.split('\n').filter(url => /^https:\/\/\S+$/.test(url)) ?? [];
               return (
                 <View
                   key={index}
@@ -245,8 +249,18 @@ export function ChatbotWidget() {
                       className="font-sans"
                       style={isModel ? { color: '#090F0C', fontSize: 14, lineHeight: 20 } : { color: '#ffffff', fontSize: 14, lineHeight: 20 }}
                     >
-                      {msg.content}
+                      {sources.length ? content : msg.content}
                     </Text>
+                    {sources.length > 0 && (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                        {sources.map((url, sourceIndex) => (
+                          <Text key={url} accessibilityRole="link" onPress={() => Linking.openURL(url).catch(() => {})}
+                            style={{ color: BRAND_COLORS.primary, textDecorationLine: 'underline', fontSize: 12 }}>
+                            Nguồn {sourceIndex + 1}
+                          </Text>
+                        ))}
+                      </View>
+                    )}
                   </View>
                   {!isModel && (
                     <View className="w-6 h-6 rounded-full bg-brand-accent/20 items-center justify-center self-end mb-1">

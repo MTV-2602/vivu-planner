@@ -18,6 +18,22 @@ export async function getAnnualProUntil(userId: string): Promise<string | null> 
   }
 }
 
+export async function getActiveFamilyProUserIds(userIds: string[]): Promise<Set<string>> {
+  if (isDbMocked || userIds.length === 0) return new Set();
+
+  const now = new Date().toISOString();
+  const [owners, members] = await Promise.all([
+    supabaseAdmin.from('annual_pro_families').select('owner_id').in('owner_id', userIds).gt('expires_at', now),
+    supabaseAdmin.from('annual_pro_seats').select('member_id, annual_pro_families!inner(expires_at)')
+      .in('member_id', userIds).gt('annual_pro_families.expires_at', now),
+  ]);
+  if (owners.error || members.error) console.warn('[FamilyPro] Could not load all active memberships', owners.error ?? members.error);
+  return new Set([
+    ...(owners.data ?? []).map(row => row.owner_id),
+    ...(members.data ?? []).map(row => row.member_id),
+  ]);
+}
+
 export async function activateAnnualProOrder(orderId: string, userId: string): Promise<boolean> {
   const { data, error } = await supabaseAdmin.rpc('activate_annual_pro_order', { p_order_id: orderId, p_user_id: userId });
   if (error) throw new Error(error.message);

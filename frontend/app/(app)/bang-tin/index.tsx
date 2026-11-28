@@ -47,6 +47,7 @@ import {
   Flag,
 } from 'lucide-react-native';
 import { useAuth } from '../../../hooks/useAuth';
+import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { api } from '../../../lib/api';
 import SystemClock from '../../../components/SystemClock';
 import CreatePostModal from '../../../components/CreatePostModal';
@@ -119,9 +120,19 @@ const CURATED_STICKERS = [
   { id: 's16', name: 'Lấp lánh', url: 'https://api.iconify.design/fluent-emoji:sparkles.svg' },
 ];
 
+function FeedProBadge() {
+  return (
+    <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
+      <Text style={{ fontSize: 10, fontWeight: '800', color: '#92400E' }}>Pro</Text>
+    </View>
+  );
+}
+
 export default function CommunityFeedScreen() {
   const router = useRouter();
   const { user, profile, isAdmin } = useAuth();
+  const { paymentStatus } = usePaymentStatus();
+  const hasProBadge = Boolean(paymentStatus?.annualUntil || paymentStatus?.hasIndividualPro || profile?.is_premium);
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -732,6 +743,7 @@ export default function CommunityFeedScreen() {
           {/* Right Actions */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMobile ? 6 : 12 }}>
             {!isMobile && <SystemClock variant="light" />}
+            {hasProBadge && <FeedProBadge />}
 
             {/* Profile Button */}
             <Pressable
@@ -1223,13 +1235,7 @@ export default function CommunityFeedScreen() {
                           <Text style={{ fontSize: 14, fontWeight: '700', color: BRAND_COLORS.text }}>
                             {post.author?.full_name || 'Người dùng ViVu'}
                           </Text>
-                          {post.author?.is_premium && (
-                            <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
-                              <Text style={{ fontSize: 10, fontWeight: '800', color: '#B45309' }}>
-                                ⭐ PRO
-                              </Text>
-                            </View>
-                          )}
+                          {(post.author?.is_premium || (isAuthor && hasProBadge)) && <FeedProBadge />}
                         </View>
                         <Text style={{ fontSize: 11, color: '#94A3B8' }}>
                           Đã đăng {formatTimeAgo(post.created_at)}
