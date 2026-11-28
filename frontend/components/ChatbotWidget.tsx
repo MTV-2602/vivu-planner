@@ -1,33 +1,25 @@
 import { useState, useEffect, useRef, useContext } from 'react';
 import {
   View, Text, ScrollView, Pressable, TextInput,
-  ActivityIndicator, Platform, useWindowDimensions
+  ActivityIndicator, Linking, Platform, useWindowDimensions
 } from 'react-native';
 import { MessageSquare, Send, Sparkles, X, Bot, User } from 'lucide-react-native';
-import { useRouter, usePathname } from 'expo-router';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useChatbot } from '../context/ChatbotContext';
-import { useAuth } from '../hooks/useAuth';
-import { usePaymentStatus } from '../hooks/usePaymentStatus';
 import { api } from '../lib/api';
 import { BRAND_COLORS } from '../constants';
 
 interface ChatMessage {
   role: 'user' | 'model';
   content: string;
-  adaptedItinerary?: any;
-  diff?: string;
-  previousSnapshot?: any;
-  isCreateTrip?: boolean;
-  createTripParams?: any;
 }
 
+const SOURCES_SEPARATOR = '\n\nNguồn tham khảo:\n';
+
 export function ChatbotWidget() {
-  const pathname = usePathname();
-  const { tripId, triggerPreview, isOpen, setIsOpen } = useChatbot();
-  const { isPremium, isAdmin } = useAuth();
-  const { paymentStatus } = usePaymentStatus(isOpen);
-  const router = useRouter();
+  const { tripId, isOpen, setIsOpen } = useChatbot();
+  const currentTripId = useRef(tripId);
+  currentTripId.current = tripId;
   const { width: w, height: h } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -36,48 +28,22 @@ export function ChatbotWidget() {
   
   const scrollViewRef = useRef<ScrollView>(null);
 
-  const isAiProActive = Boolean(isPremium || isAdmin || paymentStatus?.annualUntil);
-
-  const setDefaultWelcomeMessage = () => {
-    if (tripId) {
-      if (isAiProActive) {
-        setMessages([
-          {
-            role: 'model',
-            content: 'Xin chào! Tôi là ViVu AI Pro. Tôi có thể hỗ trợ tính toán chi tiêu dự kiến theo ngày/hạng mục, hoặc cập nhật lịch trình & bản đồ khi bạn gửi link Google Maps!'
-          }
-        ]);
-      } else {
-        setMessages([
-          {
-            role: 'model',
-            content: 'Xin chào! Tôi là ViVu AI. Tôi có thể giải đáp thắc mắc về chuyến đi và hỗ trợ tính toán chi tiêu dự kiến theo ngày hoặc theo từng hạng mục cho bạn!'
-          }
-        ]);
-      }
-    } else {
-      setMessages([
-        {
-          role: 'model',
-          content: 'Xin chào! Tôi là ViVu AI, trợ lý du lịch Việt Nam của bạn. Tôi có thể tư vấn hành trình, gợi ý điểm ăn chơi hoặc giải đáp thắc mắc về du lịch cho bạn.'
-        }
-      ]);
-    }
-  };
+  const setDefaultWelcomeMessage = () => setMessages([{
+    role: 'model',
+    content: tripId
+      ? 'Hỏi tôi về lịch trình, ngân sách, thực đơn hoặc giá tham khảo ở các điểm trong chuyến đi.'
+      : 'Tôi có thể tư vấn hành trình, gợi ý điểm ăn chơi hoặc giải đáp thắc mắc về du lịch Việt Nam.',
+  }]);
 
   const loadChatHistory = async () => {
     try {
       const endpoint = tripId ? `/trips/${tripId}/chat?t=${Date.now()}` : `/trips/chat?t=${Date.now()}`;
       const response = await api.get(endpoint);
+      if (currentTripId.current !== tripId) return;
       if (response.data?.success && response.data?.messages) {
         const loadedMessages = response.data.messages.map((m: any) => ({
           role: m.role,
-          content: m.content,
-          adaptedItinerary: m.adapted_itinerary,
-          diff: m.diff,
-          previousSnapshot: m.previous_snapshot,
-          isCreateTrip: m.is_create_trip,
-          createTripParams: m.create_trip_params
+          content: m.content
         }));
         
         if (loadedMessages.length > 0) {
@@ -88,13 +54,14 @@ export function ChatbotWidget() {
       setDefaultWelcomeMessage();
     } catch (err) {
       console.warn('[ChatbotWidget] Failed to load chat history:', err);
-      setDefaultWelcomeMessage();
+      if (currentTripId.current === tripId) setDefaultWelcomeMessage();
     }
   };
 
   // Reset messages khi tripId thay đổi, đồng thời reset trạng thái loading và load lại lịch sử nếu đang mở widget
   useEffect(() => {
     setDefaultWelcomeMessage();
+    setIsLoading(false);
     if (isOpen) {
       loadChatHistory();
     }
@@ -132,8 +99,7 @@ export function ChatbotWidget() {
       // Backend expects: history: Array<{ role: 'user' | 'model', content: string }>
       // Excluding the last user message which is sent in the body.
       // Skip the first static welcome message (role: 'model') to ensure history starts with a user message.
-      const history = messages
-        .slice(1)
+      const history = (messages[0]?.role === 'model' ? messages.slice(1) : messages)
         .map(m => ({
           role: m.role,
           content: m.content
@@ -143,27 +109,13 @@ export function ChatbotWidget() {
       const response = await api.post(endpoint, {
         message: userMessage,
         history,
-      });
+      }, { timeout: 35000 });
 
-      if (response.data?.success) {
-        const { responseText, hasChanges, adaptedItinerary, diff, previousSnapshot, isCreateTrip, createTripParams } = response.data;
-        
-        setMessages(prev => [
-          ...prev,
-          {
-            role: 'model',
-            content: responseText,
-            adaptedItinerary: hasChanges ? adaptedItinerary : undefined,
-            diff: hasChanges ? diff : undefined,
-            previousSnapshot: hasChanges ? previousSnapshot : undefined,
-            isCreateTrip: isCreateTrip ? true : undefined,
-            createTripParams: isCreateTrip ? createTripParams : undefined
-          }
-        ]);
-      } else {
-        throw new Error('Response unsuccessful');
-      }
+      if (currentTripId.current !== tripId) return;
+      if (!response.data?.success) throw new Error('Response unsuccessful');
+      setMessages(prev => [...prev, { role: 'model', content: response.data.responseText }]);
     } catch (error: any) {
+      if (currentTripId.current !== tripId) return;
       console.error('[Chatbot] Error sending message:', error);
       const errorMsg = error.response?.data?.error || error.response?.data?.details || error.message || 'Lỗi không xác định';
       setMessages(prev => [
@@ -174,14 +126,8 @@ export function ChatbotWidget() {
         }
       ]);
     } finally {
-      setIsLoading(false);
+      if (currentTripId.current === tripId) setIsLoading(false);
     }
-  };
-
-  const openTripPlanner = (params: any) => {
-    const city = params.destination_city || params.destination || params.city;
-    setIsOpen(false);
-    router.push({ pathname: '/chuyen-di/moi', params: { city, budget: String(params.budget_total || params.budget || '') } } as any);
   };
 
   if (!isOpen) {
@@ -232,13 +178,12 @@ export function ChatbotWidget() {
         shadowRadius: 12,
         elevation: 10,
         overflow: 'hidden',
-        backgroundColor: '#0f4c5c' // brand-bgDark
       }}
     >
       {/* Header */}
       <View
-        className="flex-row justify-between items-center px-4 py-3.5"
-        style={{ backgroundColor: '#09343f', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.2)' }}
+        className="bg-brand-primaryStrong flex-row justify-between items-center px-4 py-3.5"
+        style={{ borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.2)' }}
       >
         <View className="flex-row items-center gap-2.5">
           <View className="bg-brand-primary p-1.5 rounded-full">
@@ -247,7 +192,7 @@ export function ChatbotWidget() {
           <View>
             <Text className="text-white font-display font-extrabold text-sm">Trợ lý ảo ViVu AI</Text>
             <Text className="text-white/70 text-[10px] font-semibold">
-              {tripId ? 'Đang hỗ trợ sửa lịch trình' : 'Tư vấn du lịch Việt Nam'}
+              {tripId ? 'Tư vấn theo chuyến đi' : 'Tư vấn du lịch Việt Nam'}
             </Text>
           </View>
         </View>
@@ -263,14 +208,11 @@ export function ChatbotWidget() {
           {/* Active Trip Banner Indicator */}
           {tripId && (
             <View 
-              className="flex-row items-center justify-center py-2 px-3 gap-1.5"
-              style={{ backgroundColor: isAiProActive ? '#0f4c5c' : '#09343f' }}
+              className="bg-brand-primaryStrong flex-row items-center justify-center py-2 px-3 gap-1.5"
             >
               <Sparkles size={11} color="#FFF2E0" />
               <Text className="text-[10px] text-white font-bold" style={{ color: '#FFF2E0' }}>
-                {isAiProActive
-                  ? 'Chế độ AI Pro: Nhận link Google Maps & tính dự kiến chi tiêu'
-                  : 'Tính toán chi tiêu dự kiến và giải đáp về chuyến đi'}
+                Hỏi về lịch trình, chi tiêu, món ăn và giá tham khảo
               </Text>
             </View>
           )}
@@ -283,6 +225,8 @@ export function ChatbotWidget() {
           >
             {messages.map((msg, index) => {
               const isModel = msg.role === 'model';
+              const [content, sourceText] = isModel ? msg.content.split(SOURCES_SEPARATOR, 2) : [msg.content];
+              const sources = sourceText?.split('\n').filter(url => /^https:\/\/\S+$/.test(url)) ?? [];
               return (
                 <View
                   key={index}
@@ -299,41 +243,23 @@ export function ChatbotWidget() {
                         ? 'bg-brand-bgAlt rounded-bl-none'
                         : 'bg-brand-primary rounded-br-none'
                     }`}
-                    style={isModel ? { backgroundColor: '#F3ECDC', flexShrink: 1 } : { backgroundColor: '#0f4c5c', flexShrink: 1 }}
+                    style={{ flexShrink: 1 }}
                   >
                     <Text
                       className="font-sans"
                       style={isModel ? { color: '#090F0C', fontSize: 14, lineHeight: 20 } : { color: '#ffffff', fontSize: 14, lineHeight: 20 }}
                     >
-                      {msg.content}
+                      {sources.length ? content : msg.content}
                     </Text>
-
-                    {/* If changes are proposed, show the action button */}
-                    {isModel && msg.adaptedItinerary && msg.diff && (
-                      <Pressable
-                        testID="chatbot-apply-diff-btn"
-                        onPress={() => triggerPreview(msg.adaptedItinerary, msg.diff!, msg.previousSnapshot)}
-                        className="mt-3.5 bg-brand-accent px-3 py-2 rounded-xl flex-row items-center gap-1.5 align-middle self-start"
-                        style={{ backgroundColor: '#0c77b0' }}
-                      >
-                        <Sparkles size={12} color="white" />
-                        <Text className="text-white text-[10px] font-bold">Xem thay đổi & Áp dụng</Text>
-                      </Pressable>
-                    )}
-
-                    {/* Chỉ hiển thị nút tạo chuyến đi nếu chưa ở trong một chuyến đi cụ thể */}
-                    {isModel && msg.isCreateTrip && msg.createTripParams && !tripId && (
-                      <Pressable
-                        testID="chatbot-create-trip-action-btn"
-                        onPress={() => openTripPlanner(msg.createTripParams)}
-                        className="mt-3.5 bg-brand-primary px-3 py-2 rounded-xl flex-row items-center gap-1.5 align-middle self-start"
-                        style={{ backgroundColor: '#0c77b0' }}
-                      >
-                        <Sparkles size={12} color="white" />
-                        <Text className="text-white text-[10px] font-bold">
-                          Mở Live Map để chọn địa điểm
-                        </Text>
-                      </Pressable>
+                    {sources.length > 0 && (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                        {sources.map((url, sourceIndex) => (
+                          <Text key={url} accessibilityRole="link" onPress={() => Linking.openURL(url).catch(() => {})}
+                            style={{ color: BRAND_COLORS.primary, textDecorationLine: 'underline', fontSize: 12 }}>
+                            Nguồn {sourceIndex + 1}
+                          </Text>
+                        ))}
+                      </View>
                     )}
                   </View>
                   {!isModel && (
@@ -350,7 +276,7 @@ export function ChatbotWidget() {
                 <View className="w-6 h-6 rounded-full bg-brand-primary/20 items-center justify-center">
                   <Bot size={12} color={BRAND_COLORS.primary} />
                 </View>
-                <View className="p-3 rounded-2xl bg-brand-bgAlt rounded-bl-none flex-row gap-1.5 items-center" style={{ backgroundColor: '#F3ECDC', flexShrink: 1 }}>
+                <View className="p-3 rounded-2xl bg-brand-bgAlt rounded-bl-none flex-row gap-1.5 items-center" style={{ flexShrink: 1 }}>
                   <ActivityIndicator size="small" color={BRAND_COLORS.primary} />
                   <Text className="text-[10px] text-brand-textMuted font-serif italic">ViVu AI đang xử lý...</Text>
                 </View>
@@ -360,8 +286,8 @@ export function ChatbotWidget() {
 
           {/* Input area */}
           <View
-            className="flex-row items-center p-3 gap-2"
-            style={{ borderTopWidth: 1, borderTopColor: 'rgba(27,36,32,0.12)', backgroundColor: '#09343f' }}
+            className="flex-row items-center p-3 gap-2 bg-brand-primaryStrong"
+            style={{ borderTopWidth: 1, borderTopColor: 'rgba(27,36,32,0.12)' }}
           >
             <TextInput
               testID="chatbot-input"

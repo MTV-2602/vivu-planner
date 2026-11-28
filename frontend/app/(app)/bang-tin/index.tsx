@@ -1,3 +1,4 @@
+import { WEB_THEME } from '../../../lib/webAppearance';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -46,6 +47,7 @@ import {
   Flag,
 } from 'lucide-react-native';
 import { useAuth } from '../../../hooks/useAuth';
+import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { api } from '../../../lib/api';
 import SystemClock from '../../../components/SystemClock';
 import CreatePostModal from '../../../components/CreatePostModal';
@@ -118,9 +120,19 @@ const CURATED_STICKERS = [
   { id: 's16', name: 'Lấp lánh', url: 'https://api.iconify.design/fluent-emoji:sparkles.svg' },
 ];
 
+function FeedProBadge() {
+  return (
+    <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
+      <Text style={{ fontSize: 10, fontWeight: '800', color: '#92400E' }}>Pro</Text>
+    </View>
+  );
+}
+
 export default function CommunityFeedScreen() {
   const router = useRouter();
   const { user, profile, isAdmin } = useAuth();
+  const { paymentStatus } = usePaymentStatus();
+  const hasProBadge = Boolean(paymentStatus?.annualUntil || paymentStatus?.hasIndividualPro || profile?.is_premium);
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -676,11 +688,11 @@ export default function CommunityFeedScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#F8F9FA' }}>
+    <View style={{ flex: 1, backgroundColor: WEB_THEME.page }}>
       {/* ── Navbar ──────────────────────────────────────────────────────── */}
       <View
         style={{
-          backgroundColor: '#0f4c5c',
+          backgroundColor: WEB_THEME.primary,
           borderBottomWidth: 1,
           borderBottomColor: 'rgba(255,255,255,0.08)',
           paddingHorizontal: isMobile ? 12 : 24,
@@ -731,6 +743,7 @@ export default function CommunityFeedScreen() {
           {/* Right Actions */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMobile ? 6 : 12 }}>
             {!isMobile && <SystemClock variant="light" />}
+            {hasProBadge && <FeedProBadge />}
 
             {/* Profile Button */}
             <Pressable
@@ -799,7 +812,7 @@ export default function CommunityFeedScreen() {
         {/* ── Hero Banner & Nút Đăng Bài ────────────────────────────────────── */}
         <View
           style={{
-            backgroundColor: '#0f4c5c',
+            backgroundColor: WEB_THEME.primary,
             borderRadius: 20,
             padding: 24,
             borderWidth: 1,
@@ -860,7 +873,7 @@ export default function CommunityFeedScreen() {
               flexDirection: 'row',
               alignItems: 'center',
               gap: 8,
-              backgroundColor: '#FFFFFF',
+              backgroundColor: WEB_THEME.card,
               paddingHorizontal: 22,
               paddingVertical: 14,
               borderRadius: 14,
@@ -870,12 +883,12 @@ export default function CommunityFeedScreen() {
               cursor: 'pointer' as any,
             }]}
           >
-            <Plus size={18} color="#0f4c5c" />
+            <Plus size={18} color={WEB_THEME.primary} />
             <Text
               style={{
                 fontSize: 14,
                 fontWeight: '800',
-                color: '#0f4c5c',
+                color: WEB_THEME.primary,
               }}
             >
               + Đăng Bài / Đăng Lịch Trình
@@ -886,7 +899,7 @@ export default function CommunityFeedScreen() {
         {/* ── BỘ LỌC 2 TẦNG (TAG TỈNH THÀNH + TAG PHÂN LOẠI) ──────────────── */}
         <View
           style={{
-            backgroundColor: '#FFFFFF',
+            backgroundColor: WEB_THEME.card,
             borderRadius: 20,
             padding: 20,
             borderWidth: 1,
@@ -906,12 +919,12 @@ export default function CommunityFeedScreen() {
             }}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Filter size={18} color="#0f4c5c" />
+              <Filter size={18} color={WEB_THEME.primary} />
               <Text
                 style={{
                   fontSize: 15,
                   fontWeight: '800',
-                  color: '#0f4c5c',
+                  color: WEB_THEME.primary,
                 }}
               >
                 Bộ Lọc Tìm Kiếm Đa Tiêu Chí
@@ -980,7 +993,7 @@ export default function CommunityFeedScreen() {
                   paddingVertical: 7,
                   borderRadius: 10,
                   backgroundColor: selectedCategory === 'all'
-                    ? '#0f4c5c'
+                    ? WEB_THEME.primary
                     : '#F4F6F5',
                   cursor: 'pointer' as any,
                 }}
@@ -1049,7 +1062,7 @@ export default function CommunityFeedScreen() {
                     padding: '4px 10px',
                     fontSize: 12,
                     fontWeight: '600',
-                    color: '#0f4c5c',
+                    color: WEB_THEME.primary,
                     cursor: 'pointer',
                     outline: 'none',
                   }}
@@ -1073,11 +1086,11 @@ export default function CommunityFeedScreen() {
                   paddingVertical: 6,
                   borderRadius: 8,
                   backgroundColor: selectedProvince === 'all'
-                    ? '#0f4c5c'
+                    ? WEB_THEME.primary
                     : '#F4F6F5',
                   borderWidth: 1,
                   borderColor: selectedProvince === 'all'
-                    ? '#0f4c5c'
+                    ? WEB_THEME.primary
                     : '#E5EAE7',
                   cursor: 'pointer' as any,
                 }}
@@ -1104,11 +1117,11 @@ export default function CommunityFeedScreen() {
                       paddingVertical: 6,
                       borderRadius: 8,
                       backgroundColor: active
-                        ? '#0c77b0'
+                        ? WEB_THEME.accent
                         : '#FFFFFF',
                       borderWidth: 1,
                       borderColor: active
-                        ? '#0c77b0'
+                        ? WEB_THEME.accent
                         : '#E2E8F0',
                       cursor: 'pointer' as any,
                     }}
@@ -1135,7 +1148,7 @@ export default function CommunityFeedScreen() {
             <Text style={{ fontSize: 15, fontWeight: '800', color: BRAND_COLORS.text }}>
               {isFiltering ? `Kết quả tìm kiếm (${posts.length} bài)` : `Tất cả bài đánh giá (${posts.length})`}
             </Text>
-            {isRefetching && <ActivityIndicator size="small" color={BRAND_COLORS.primary} />}
+            {isRefetching && <ActivityIndicator size="small" color={WEB_THEME.primary} />}
           </View>
 
           {isLoading ? (
@@ -1143,7 +1156,7 @@ export default function CommunityFeedScreen() {
           ) : posts.length === 0 ? (
             <View
               style={{
-                backgroundColor: '#FFFFFF',
+                backgroundColor: WEB_THEME.card,
                 borderRadius: 20,
                 padding: 40,
                 alignItems: 'center',
@@ -1162,7 +1175,7 @@ export default function CommunityFeedScreen() {
               <Pressable
                 onPress={() => setShowCreateModal(true)}
                 style={{
-                  backgroundColor: BRAND_COLORS.primary,
+                  backgroundColor: WEB_THEME.primary,
                   paddingHorizontal: 20,
                   paddingVertical: 10,
                   borderRadius: 100,
@@ -1184,7 +1197,7 @@ export default function CommunityFeedScreen() {
                 <View
                   key={post.id}
                   style={{
-                    backgroundColor: '#FFFFFF',
+                    backgroundColor: WEB_THEME.card,
                     borderRadius: 20,
                     padding: 22,
                     borderWidth: 1,
@@ -1214,7 +1227,7 @@ export default function CommunityFeedScreen() {
                             justifyContent: 'center',
                           }}
                         >
-                          <User size={20} color="#0f4c5c" />
+                          <User size={20} color={WEB_THEME.primary} />
                         </View>
                       )}
                       <View>
@@ -1222,13 +1235,7 @@ export default function CommunityFeedScreen() {
                           <Text style={{ fontSize: 14, fontWeight: '700', color: BRAND_COLORS.text }}>
                             {post.author?.full_name || 'Người dùng ViVu'}
                           </Text>
-                          {post.author?.is_premium && (
-                            <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
-                              <Text style={{ fontSize: 10, fontWeight: '800', color: '#B45309' }}>
-                                ⭐ PRO
-                              </Text>
-                            </View>
-                          )}
+                          {(post.author?.is_premium || (isAuthor && hasProBadge)) && <FeedProBadge />}
                         </View>
                         <Text style={{ fontSize: 11, color: '#94A3B8' }}>
                           Đã đăng {formatTimeAgo(post.created_at)}
@@ -1274,7 +1281,7 @@ export default function CommunityFeedScreen() {
                       style={{
                         fontFamily: 'Lora_700Bold',
                         fontSize: 18,
-                        color: '#0f4c5c',
+                        color: WEB_THEME.primary,
                       }}
                     >
                       {post.place_name}
@@ -1296,12 +1303,12 @@ export default function CommunityFeedScreen() {
                           borderColor: 'rgba(15, 76, 92, 0.15)',
                         }}
                       >
-                        <MapPin size={13} color="#0f4c5c" />
+                        <MapPin size={13} color={WEB_THEME.primary} />
                         <Text
                           style={{
                             fontSize: 12,
                             fontWeight: '800',
-                            color: '#0f4c5c',
+                            color: WEB_THEME.primary,
                           }}
                         >
                           {post.province}
@@ -1391,42 +1398,42 @@ export default function CommunityFeedScreen() {
                       </Text>
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                         {post.aspects.quality && (
-                          <View style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <View style={{ backgroundColor: WEB_THEME.card, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                             <Text style={{ fontSize: 11, color: '#334155' }}>
                               💎 Chất lượng: <Text style={{ fontWeight: '700' }}>{post.aspects.quality}</Text>
                             </Text>
                           </View>
                         )}
                         {post.aspects.service && (
-                          <View style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <View style={{ backgroundColor: WEB_THEME.card, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                             <Text style={{ fontSize: 11, color: '#334155' }}>
                               🛎️ Dịch vụ: <Text style={{ fontWeight: '700' }}>{post.aspects.service}</Text>
                             </Text>
                           </View>
                         )}
                         {post.aspects.atmosphere && (
-                          <View style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <View style={{ backgroundColor: WEB_THEME.card, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                             <Text style={{ fontSize: 11, color: '#334155' }}>
                               🌿 Không khí: <Text style={{ fontWeight: '700' }}>{post.aspects.atmosphere}</Text>
                             </Text>
                           </View>
                         )}
                         {post.aspects.waiting_time && (
-                          <View style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <View style={{ backgroundColor: WEB_THEME.card, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                             <Text style={{ fontSize: 11, color: '#334155' }}>
                               ⏱️ Chờ đợi: <Text style={{ fontWeight: '700' }}>{post.aspects.waiting_time}</Text>
                             </Text>
                           </View>
                         )}
                         {post.aspects.booking_method && (
-                          <View style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <View style={{ backgroundColor: WEB_THEME.card, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                             <Text style={{ fontSize: 11, color: '#334155' }}>
                               📅 Đặt chỗ: <Text style={{ fontWeight: '700' }}>{post.aspects.booking_method}</Text>
                             </Text>
                           </View>
                         )}
                         {post.aspects.parking && (
-                          <View style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <View style={{ backgroundColor: WEB_THEME.card, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                             <Text style={{ fontSize: 11, color: '#334155' }}>
                               🚗 Đỗ xe: <Text style={{ fontWeight: '700' }}>{post.aspects.parking}</Text>
                             </Text>
@@ -1793,7 +1800,7 @@ export default function CommunityFeedScreen() {
                                       marginTop: 2,
                                     }}
                                   >
-                                    <User size={16} color={BRAND_COLORS.primary} />
+                                    <User size={16} color={WEB_THEME.primary} />
                                   </View>
                                 )}
 
@@ -1955,7 +1962,7 @@ export default function CommunityFeedScreen() {
                                   flexDirection: 'row',
                                   alignItems: 'center',
                                   gap: 8,
-                                  backgroundColor: '#FFFFFF',
+                                  backgroundColor: WEB_THEME.card,
                                   padding: 6,
                                   borderRadius: 10,
                                   alignSelf: 'flex-start',
@@ -1992,7 +1999,7 @@ export default function CommunityFeedScreen() {
                             {/* Loading tải ảnh */}
                             {isUploadingCommentMedia[post.id] && (
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                                <ActivityIndicator size="small" color={BRAND_COLORS.primary} />
+                                <ActivityIndicator size="small" color={WEB_THEME.primary} />
                                 <Text style={{ fontSize: 11, color: '#64748B' }}>Đang tải ảnh lên...</Text>
                               </View>
                             )}
@@ -2043,7 +2050,7 @@ export default function CommunityFeedScreen() {
                                     cursor: 'pointer' as any,
                                   }]}
                                 >
-                                  <Smile size={18} color={activeCommentToolbar[post.id] === 'emoji' ? BRAND_COLORS.primary : '#64748B'} />
+                                  <Smile size={18} color={activeCommentToolbar[post.id] === 'emoji' ? WEB_THEME.primary : '#64748B'} />
                                 </Pressable>
 
                                 {/* Photo / Camera Button */}
@@ -2077,7 +2084,7 @@ export default function CommunityFeedScreen() {
                                     cursor: 'pointer' as any,
                                   }]}
                                 >
-                                  <Text style={{ fontSize: 10, fontWeight: '800', color: activeCommentToolbar[post.id] === 'gif' ? BRAND_COLORS.primary : '#475569' }}>
+                                  <Text style={{ fontSize: 10, fontWeight: '800', color: activeCommentToolbar[post.id] === 'gif' ? WEB_THEME.primary : '#475569' }}>
                                     GIF
                                   </Text>
                                 </Pressable>
@@ -2119,7 +2126,7 @@ export default function CommunityFeedScreen() {
                                   cursor: 'pointer' as any,
                                 }]}
                               >
-                                <Send size={16} color="#0c77b0" />
+                                <Send size={16} color={WEB_THEME.accent} />
                               </Pressable>
                             </View>
                           </View>
@@ -2128,7 +2135,7 @@ export default function CommunityFeedScreen() {
                           {activeCommentToolbar[post.id] === 'emoji' && (
                             <View
                               style={{
-                                backgroundColor: '#FFFFFF',
+                                backgroundColor: WEB_THEME.card,
                                 borderRadius: 14,
                                 padding: 10,
                                 borderWidth: 1,
@@ -2176,7 +2183,7 @@ export default function CommunityFeedScreen() {
                           {activeCommentToolbar[post.id] === 'gif' && (
                             <View
                               style={{
-                                backgroundColor: '#FFFFFF',
+                                backgroundColor: WEB_THEME.card,
                                 borderRadius: 14,
                                 padding: 12,
                                 borderWidth: 1,
@@ -2249,7 +2256,7 @@ export default function CommunityFeedScreen() {
                           {activeCommentToolbar[post.id] === 'sticker' && (
                             <View
                               style={{
-                                backgroundColor: '#FFFFFF',
+                                backgroundColor: WEB_THEME.card,
                                 borderRadius: 14,
                                 padding: 12,
                                 borderWidth: 1,

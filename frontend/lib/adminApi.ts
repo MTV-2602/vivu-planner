@@ -172,6 +172,7 @@ export interface AdminPlanItem {
   description?: string;
   is_active: boolean;
   is_unlimited?: boolean;
+  family_member_limit?: number;
   features?: string[];
   sort_order?: number;
   ordersCompleted?: number;
@@ -189,6 +190,7 @@ export interface SavePlanPayload {
   description?: string;
   is_active: boolean;
   is_unlimited?: boolean;
+  family_member_limit?: number;
   features?: string[];
   sort_order?: number;
 }
@@ -585,6 +587,7 @@ export function normalizeAdminPlans(raw: any): AdminPlanItem[] {
     amount: Number(item.amount ?? item.price ?? 0),
     original_amount: item.original_amount == null ? null : Number(item.original_amount),
     is_unlimited: item.is_unlimited === true,
+    family_member_limit: item.family_member_limit ?? undefined,
     features: Array.isArray(item.features) ? item.features : undefined,
     quota_total_grant: Number(item.quota_total_grant ?? 1),
     duration_days: Number(item.duration_days ?? 0),

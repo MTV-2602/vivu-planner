@@ -17,8 +17,9 @@ import {
 } from '@expo-google-fonts/roboto';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BrandSplash from '../components/loading/BrandSplash';
-import { AuthProvider } from '../hooks/useAuth';
+import { AuthProvider, useAuth } from '../hooks/useAuth';
 import ToastHost from '../components/ToastHost';
+import { applyWebColor, applyWebDisplaySize, readWebColor, readWebDisplaySize } from '../lib/webAppearance';
 import '../global.css';
 
 if (typeof (StyleSheet as any).setFlag === 'function') {
@@ -26,6 +27,17 @@ if (typeof (StyleSheet as any).setFlag === 'function') {
 }
 
 const queryClient = new QueryClient();
+
+function WebDisplaySettings() {
+  const { user, isAdmin } = useAuth();
+  const userId = isAdmin ? undefined : user?.id;
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    applyWebDisplaySize(readWebDisplaySize(userId));
+    applyWebColor(readWebColor(userId));
+  }, [userId]);
+  return null;
+}
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -53,6 +65,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
+        <WebDisplaySettings />
         {fontsLoaded ? <Stack screenOptions={{ headerShown: false }} /> : <BrandSplash />}
         <ToastHost />
       </AuthProvider>

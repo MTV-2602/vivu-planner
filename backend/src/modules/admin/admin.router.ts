@@ -1570,6 +1570,10 @@ router.post('/plans', async (req: Request, res: Response) => {
         return res.status(400).json({ error: 'Loại của gói đã tồn tại. Hãy tạo gói mới nếu muốn đổi loại.', field: 'is_unlimited', planId });
       }
       const isFamily = savedType ?? (planId === 'annual_family' || p.is_unlimited === true);
+      const memberLimit = p.family_member_limit;
+      if (isFamily && memberLimit !== undefined && (!Number.isInteger(memberLimit) || memberLimit < 0 || memberLimit > 2147483647)) {
+        return res.status(400).json({ error: 'Số thành viên được mời phải là số nguyên không âm.', field: 'family_member_limit', planId });
+      }
       const rawQuota = isFamily ? 0 : p.quota_total_grant;
       const numQuota = Number(rawQuota);
       if (
@@ -1662,6 +1666,7 @@ router.post('/plans', async (req: Request, res: Response) => {
         features,
         sort_order: sortOrder,
         is_unlimited: isFamily,
+        ...(isFamily && memberLimit !== undefined ? { family_member_limit: memberLimit } : {}),
       });
     }
 

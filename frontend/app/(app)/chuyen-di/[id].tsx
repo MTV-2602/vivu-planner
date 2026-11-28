@@ -1,3 +1,4 @@
+import { WEB_THEME } from '../../../lib/webAppearance';
 import { useState, useEffect, useRef, useContext, useMemo, useCallback } from 'react';
 import { formatPlacePrice, withoutLegacyGeneratedPrice } from '../../../components/map/PlacePopup';
 import {
@@ -25,7 +26,8 @@ import BackToTop from '../../../components/BackToTop';
 import { BRAND_COLORS, ItineraryItemType, APP_ROUTES } from '../../../constants';
 import InteractiveMap, { MapItem } from '../../../components/InteractiveMap';
 import GoogleMapsRoutePlanner, { RouteWaypoint } from '../../../components/map/GoogleMapsRoutePlanner';
-import GoogleCalendarWorkspace, { CalendarEventItem, CalendarDeltaAction, StandbyPlaceItem } from '../../../components/workspace/GoogleCalendarWorkspace';
+import GoogleCalendarWorkspace, { CalendarEventItem, CalendarDeltaAction, CalendarSlot, RouteMapViewport, StandbyPlaceItem } from '../../../components/workspace/GoogleCalendarWorkspace';
+import { formatCalendarTime, MINUTES_PER_DAY } from '../../../lib/calendarTime';
 import { getCityCenterCoords } from '../../../components/map/CuratedMap';
 import { getCuratedPlacesForCity } from '../../../constants/curatedPlaces';
 import BookingModal, { BookableItem } from '../../../components/BookingModal';
@@ -85,7 +87,7 @@ function formatCost(c?: number | null, itemType?: string) {
   return costVal === 0 ? 'Miễn phí' : `${costVal.toLocaleString('vi-VN')}đ`;
 }
 function getItemTypeIcon(type: string) {
-  const props = { size: 14, color: BRAND_COLORS.primary };
+  const props = { size: 14, color: WEB_THEME.primary };
   switch (type) {
     case ItineraryItemType.ACCOMMODATION: return <Home {...props} />;
     case ItineraryItemType.TRANSPORT: case ItineraryItemType.RENTAL: return <Bike {...props} />;
@@ -261,6 +263,7 @@ export default function TripDetail() {
   const [detailLiveMapCategory, setDetailLiveMapCategory] = useState<string>('all');
   const [detailLiveMapSearch, setDetailLiveMapSearch] = useState<string>('');
   const [tempSelectedPlaces, setTempSelectedPlaces] = useState<any[]>([]);
+  const [targetCalendarSlot, setTargetCalendarSlot] = useState<CalendarSlot | null>(null);
 
   // App Toast state
   const [appToast, setAppToast] = useState<AppToastMessage | null>(null);
@@ -274,6 +277,10 @@ export default function TripDetail() {
   const userIdRef = useRef(user?.id);
   userIdRef.current = user?.id;
   const [workspaceKey, setWorkspaceKey] = useState(0);
+  const [showRouteMap, setShowRouteMap] = useState(true);
+  const [showTimeline, setShowTimeline] = useState(true);
+  const [showTripActions, setShowTripActions] = useState(true);
+  const routeMapViewports = useRef<Record<string, RouteMapViewport>>({});
   const [lockedItems, setLockedItems] = useState<Record<string, string>>({});
 
   // Auto-expire locked items after 10s if drag_end wasn't delivered
@@ -363,14 +370,7 @@ export default function TripDetail() {
   const canEditBudget = Boolean(isOwner || isAdmin);
   const { distanceKm, loading: locLoading } = useDistanceToCity(tripData?.destination_city ?? '');
 
-  const { setTripId, registerPreviewTrigger, unregisterPreviewTrigger, openChatbot } = useContext(ChatbotContext);
-
-  useEffect(() => {
-    if (id) {
-      setTripId(id);
-    }
-    return () => setTripId(null);
-  }, [id, setTripId]);
+  const { openChatbot } = useContext(ChatbotContext);
 
   // Khởi tạo poolPlaces từ pregen_places hoặc candidate_pool trong chuyến đi để dùng offline ngay lập tức
   useEffect(() => {
@@ -611,56 +611,6 @@ export default function TripDetail() {
   }, [tripSend, user?.id, id]);
 
   useEffect(() => {
-    registerPreviewTrigger((adaptedItinerary, diff, previousSnapshot) => {
-      setProposedItinerary(adaptedItinerary);
-      setProposedDiff(diff);
-      setPreviousSnapshot(previousSnapshot);
-      
-      const allNew: any[] = [];
-      const displayedList: any[] = [];
-      
-      if (trip?.days?.length) {
-        const sorted = [...trip.days].sort((a, b) => a.day_number - b.day_number);
-        setDisruptionDayId(sorted[0].id);
-      }
-      
-      const normalizeString = (s: string) => {
-        if (!s) return '';
-        return s.trim().toLowerCase().replace(/\s+/g, ' ');
-      };
-
-      adaptedItinerary.days.forEach((day: any) => {
-        // Find corresponding original day and its items
-        const origDay = trip?.days?.find((d: any) => Number(d.day_number) === Number(day.day_number));
-        const origItems = origDay?.items || [];
-
-        day.items.forEach((item: any, i: number) => {
-          const tempId = `temp-${day.day_number}-${i}`;
-          const itemWithMeta = { ...item, day_number: day.day_number, temp_id: tempId };
-          allNew.push(itemWithMeta);
-
-          // Check if this item is unchanged compared to original day items
-          const isUnchanged = origItems.some((orig: any) => 
-            normalizeString(orig.title) === normalizeString(item.title)
-          );
-
-          if (!isUnchanged) {
-            displayedList.push(itemWithMeta);
-          }
-        });
-      });
-      
-      setSelectedItems(allNew);
-      setDisplayedItems(displayedList);
-      setDisruptionType('other');
-      setDisruptionDesc('AI điều chỉnh lịch trình qua Chatbot');
-      setPreviewOpen(true);
-      setQuestionAnswers({});
-    });
-    return () => unregisterPreviewTrigger();
-  }, [registerPreviewTrigger, unregisterPreviewTrigger, trip]);
-
-  useEffect(() => {
     if (trip?.days?.length && !activeTabId) {
       const sorted = [...trip.days].sort((a, b) => a.day_number - b.day_number);
       setActiveTabId(sorted[0].id);
@@ -810,7 +760,8 @@ export default function TripDetail() {
     setEditOpen(true);
   };
 
-  const openAddItem = () => {
+  const openAddItem = (slot: CalendarSlot) => {
+    setTargetCalendarSlot(slot);
     setIsAddingNewItem(true);
     setEditingItem({ id: 'new' });
     setEditTitle('');
@@ -824,6 +775,28 @@ export default function TripDetail() {
     setEditCoords(null);
     setDetailGmapsSuccess(false);
     setEditOpen(true);
+  };
+
+  const schedulePlaceInSlot = (place: StandbyPlaceItem, slot: CalendarSlot) => {
+    const nextStart = calendarEvents.reduce((next, event) => {
+      const minute = event.startHour * 60 + event.startMinute;
+      return event.dayNumber === slot.day && minute > slot.minute ? Math.min(next, minute) : next;
+    }, MINUTES_PER_DAY);
+    handleEventDelta({
+      type: 'assign_standby',
+      placeId: place.id,
+      timestamp: Date.now(),
+      event: {
+        ...place,
+        id: `ev-${place.id}-${Date.now()}`,
+        placeId: place.id,
+        title: place.name,
+        dayNumber: slot.day,
+        startHour: Math.floor(slot.minute / 60),
+        startMinute: slot.minute % 60,
+        durationMinutes: Math.min(place.suggestedDuration ?? 90, nextStart - slot.minute),
+      },
+    });
   };
 
   const confirmDelete = (itemId: string, title: string) => {
@@ -1233,11 +1206,123 @@ export default function TripDetail() {
     { value: 'skipped', label: 'Bỏ qua' }, { value: 'replaced', label: 'Đã thay thế' },
   ];
   const ITEM_TYPE_OPTIONS = Object.entries(ITEM_TYPE_LABELS).map(([value, label]) => ({ value, label }));
+  const tripActions = (
+    <View className="w-full max-w-[180px] gap-2">
+      {!isTripPro && (
+        <Pressable
+          onPress={handleUpgradeTripToPro}
+          className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-100 border border-amber-400"
+          style={{ cursor: 'pointer' as any }}
+        >
+          <Crown size={15} color="#D97706" />
+          <Text className="text-xs md:text-sm font-bold text-amber-800">
+            ✨ Nâng cấp lên AI Pro
+          </Text>
+        </Pressable>
+      )}
+      <Pressable
+        onPress={handleExportPDF}
+        className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl"
+        style={{
+          backgroundColor: WEB_THEME.accent,
+          cursor: 'pointer' as any,
+        }}
+      >
+        <Share2 size={15} color="white" />
+        <Text className="text-xs md:text-sm font-bold text-white">
+          {Platform.OS === 'web' ? 'Tải PDF' : 'Chia sẻ'} {!canUseProFeatures && '🔒'}
+        </Text>
+      </Pressable>
+      {/* Nút Nhóm - chia sẻ lịch trình cộng tác */}
+      <Pressable
+        onPress={() => {
+          if (canShare || (isCollaborator && canUseProFeatures)) {
+            setShareTripModalVisible(true);
+          } else if (isOwner && !canUseProFeatures) {
+            handleUpgradeTripToPro();
+          } else if (isCollaborator) {
+            setShareTripModalVisible(true);
+          } else {
+            setShowPremiumModal(true);
+          }
+        }}
+        className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl border"
+        style={{
+          backgroundColor: collaborators.length > 0 ? '#F0F9FF' : '#FFFFFF',
+          borderColor: WEB_THEME.accent,
+          cursor: 'pointer' as any,
+        }}
+      >
+        {onlineMembers.length > 0 && (
+          <AvatarStack members={onlineMembers} max={3} size={18} />
+        )}
+        <Text
+          className="text-xs md:text-sm font-bold"
+          style={{
+            color: WEB_THEME.accent,
+          }}
+        >
+          {collaborators.length > 0 ? `👥 Nhóm (${collaborators.length + 1})` : '👥 Nhóm'}
+        </Text>
+        {!canShare && isOwner && <Text className="text-[10px]">🔒</Text>}
+      </Pressable>
+      {(isOwner || isCollaborator) && (
+        <Pressable
+          onPress={() => setActivityFeedVisible(true)}
+          className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200"
+          style={{ cursor: 'pointer' as any }}
+        >
+          <Text className="text-xs">📋</Text>
+          <Text className="text-xs md:text-sm font-bold text-emerald-800">Log</Text>
+        </Pressable>
+      )}
+      {!isAdmin && (
+        <>
+          {isCollaborator && !isOwner && (
+            <Pressable
+              onPress={() => setConfirmModal({
+                visible: true,
+                title: 'Rời chuyến đi',
+                message: 'Bạn sẽ không còn quyền truy cập chuyến đi này nữa. Tiếp tục?',
+                isDestructive: true,
+                onConfirm: async () => {
+                  try {
+                    await api.delete(`/trips/${id}/collaborators/${user?.id}`);
+                    setConfirmModal(null);
+                    router.replace(APP_ROUTES.TRIPS as any);
+                  } catch (e) {
+                    // Đóng hộp xác nhận trước rồi báo lỗi rõ ràng, tránh trông như đã rời thành công
+                    setConfirmModal(null);
+                    notify.error(`Không thể rời chuyến đi: ${parseErrorMessage(e, 'vui lòng thử lại')}`);
+                  }
+                }
+              })}
+              className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50"
+              style={{ cursor: 'pointer' as any }}
+            >
+              <X size={15} color="#EF4444" />
+              <Text className="text-xs md:text-sm font-bold text-red-600">Rời chuyến đi</Text>
+            </Pressable>
+          )}
+          {isOwner && (
+            <Pressable
+              onPress={handleConfirmDeleteTrip}
+              className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50"
+              style={{ cursor: 'pointer' as any }}
+            >
+              <Trash2 size={15} color={BRAND_COLORS.danger} />
+              <Text className="text-xs md:text-sm font-bold text-red-600">Xóa</Text>
+            </Pressable>
+          )}
+        </>
+      )}
+    </View>
+  );
 
   return (
     <View
       className="flex-1"
-      style={{ backgroundColor: '#F8F9FA' }}
+      style={{ backgroundColor: WEB_THEME.page }}
     >
       <View className="no-print flex-1">
         <ScrollView
@@ -1251,7 +1336,7 @@ export default function TripDetail() {
         <View
           className="px-4 md:px-6 py-3 md:py-4 shadow-sm"
           style={{
-            backgroundColor: '#0f4c5c',
+            backgroundColor: WEB_THEME.primary,
             borderBottomWidth: 1,
             borderBottomColor: 'rgba(255,255,255,0.08)',
             paddingTop: Math.max(insets.top, 14),
@@ -1342,7 +1427,7 @@ export default function TripDetail() {
           {/* Admin banner */}
           {isAdmin && (
             <View className="p-4 rounded-2xl border border-brand-accent/30 bg-brand-accent/5 flex-row items-center justify-center gap-2">
-              <Shield size={16} color={BRAND_COLORS.accent} />
+              <Shield size={16} color={WEB_THEME.accent} />
               <Text className="text-brand-accentStrong text-xs font-bold text-center">Bạn đang xem với tư cách Quản trị viên (Chế độ chỉ đọc).</Text>
             </View>
           )}
@@ -1352,7 +1437,7 @@ export default function TripDetail() {
             <Reveal>
               <View className="p-5 rounded-2xl border border-brand-accent/30 bg-brand-accent/5 gap-3">
                 <View className="flex-row items-center gap-1.5">
-                  <Sparkles size={16} color={BRAND_COLORS.accent} />
+                  <Sparkles size={16} color={WEB_THEME.accent} />
                   <Text className="font-extrabold text-sm text-brand-accentStrong">Lịch trình vừa được AI điều chỉnh</Text>
                 </View>
                 <Text className="text-xs text-brand-textSoft font-serif italic">{adaptationDiff}</Text>
@@ -1369,7 +1454,7 @@ export default function TripDetail() {
             style={
               Platform.OS === 'web'
                 ? {
-                    backgroundColor: '#FFFFFF',
+                    backgroundColor: WEB_THEME.card,
                     borderRadius: 20,
                     padding: 24,
                     borderWidth: 1,
@@ -1391,10 +1476,10 @@ export default function TripDetail() {
                       backgroundColor: 'rgba(15, 76, 92, 0.08)',
                     }}
                   >
-                    <MapPin size={14} color="#0f4c5c" />
+                    <MapPin size={14} color={WEB_THEME.primary} />
                     <Text
                       className="font-bold text-xs"
-                      style={{ color: '#0f4c5c' }}
+                      style={{ color: WEB_THEME.primary }}
                     >
                       {trip.destination_city}
                     </Text>
@@ -1451,141 +1536,31 @@ export default function TripDetail() {
                 </View>
                 <Text
                   className="font-display font-extrabold text-2xl md:text-3xl break-words"
-                  style={{ color: '#0f4c5c' }}
+                  style={{ color: WEB_THEME.primary }}
                 >
                   {trip.title}
                 </Text>
                 <View className="flex-row flex-wrap gap-4">
                   <View className="flex-row items-center gap-1.5">
-                    <Calendar size={16} color="#0f4c5c" />
+                    <Calendar size={16} color={WEB_THEME.primary} />
                     <Text className="text-xs text-brand-textSoft font-semibold">{formatDate(trip.start_date)} — {formatDate(trip.end_date)}</Text>
                   </View>
                   <View className="flex-row items-center gap-1.5">
-                    <Wallet size={16} color="#0f4c5c" />
+                    <Wallet size={16} color={WEB_THEME.primary} />
                     <Text
                       className="text-xs font-semibold"
-                      style={{ color: '#0f4c5c' }}
+                      style={{ color: WEB_THEME.primary }}
                     >
                       {new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(trip.budget_total)}
                     </Text>
                   </View>
                   <View className="flex-row items-center gap-1.5">
-                    <Compass size={16} color="#0f4c5c" />
+                    <Compass size={16} color={WEB_THEME.primary} />
                     <Text className="text-xs text-brand-textSoft font-semibold">
                       {trip.traveler_count} khách ({TRAVELER_TYPE_LABELS[String(trip.traveler_type || '').toLowerCase()] || trip.traveler_type})
                     </Text>
                   </View>
                 </View>
-              </View>
-              <View className="w-full md:w-auto flex-row flex-wrap items-center gap-2">
-                {!isTripPro && (
-                  <Pressable
-                    onPress={handleUpgradeTripToPro}
-                    className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-100 border border-amber-400"
-                    style={{ cursor: 'pointer' as any }}
-                  >
-                    <Crown size={15} color="#D97706" />
-                    <Text className="text-xs md:text-sm font-bold text-amber-800">
-                      ✨ Nâng cấp lên AI Pro
-                    </Text>
-                  </Pressable>
-                )}
-                <Pressable
-                  onPress={handleExportPDF}
-                  className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl"
-                  style={{
-                    backgroundColor: '#0c77b0',
-                    cursor: 'pointer' as any,
-                  }}
-                >
-                  <Share2 size={15} color="white" />
-                  <Text className="text-xs md:text-sm font-bold text-white">
-                    {Platform.OS === 'web' ? 'Tải PDF' : 'Chia sẻ'} {!canUseProFeatures && '🔒'}
-                  </Text>
-                </Pressable>
-                {/* Nút Nhóm - chia sẻ lịch trình cộng tác */}
-                <Pressable
-                  onPress={() => {
-                    if (canShare || (isCollaborator && canUseProFeatures)) {
-                      setShareTripModalVisible(true);
-                    } else if (isOwner && !canUseProFeatures) {
-                      handleUpgradeTripToPro();
-                    } else if (isCollaborator) {
-                      setShareTripModalVisible(true);
-                    } else {
-                      setShowPremiumModal(true);
-                    }
-                  }}
-                  className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl border"
-                  style={{
-                    backgroundColor: collaborators.length > 0 ? '#F0F9FF' : '#FFFFFF',
-                    borderColor: '#0c77b0',
-                    cursor: 'pointer' as any,
-                  }}
-                >
-                  {onlineMembers.length > 0 && (
-                    <AvatarStack members={onlineMembers} max={3} size={18} />
-                  )}
-                  <Text
-                    className="text-xs md:text-sm font-bold"
-                    style={{
-                      color: '#0c77b0',
-                    }}
-                  >
-                    {collaborators.length > 0 ? `👥 Nhóm (${collaborators.length + 1})` : '👥 Nhóm'}
-                  </Text>
-                  {!canShare && isOwner && <Text className="text-[10px]">🔒</Text>}
-                </Pressable>
-                {(isOwner || isCollaborator) && (
-                  <Pressable
-                    onPress={() => setActivityFeedVisible(true)}
-                    className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200"
-                    style={{ cursor: 'pointer' as any }}
-                  >
-                    <Text className="text-xs">📋</Text>
-                    <Text className="text-xs md:text-sm font-bold text-emerald-800">Log</Text>
-                  </Pressable>
-                )}
-                {!isAdmin && (
-                  <>
-                    {isCollaborator && !isOwner && (
-                      <Pressable
-                        onPress={() => setConfirmModal({
-                          visible: true,
-                          title: 'Rời chuyến đi',
-                          message: 'Bạn sẽ không còn quyền truy cập chuyến đi này nữa. Tiếp tục?',
-                          isDestructive: true,
-                          onConfirm: async () => {
-                            try {
-                              await api.delete(`/trips/${id}/collaborators/${user?.id}`);
-                              setConfirmModal(null);
-                              router.replace(APP_ROUTES.TRIPS as any);
-                            } catch (e) {
-                              // Đóng hộp xác nhận trước rồi báo lỗi rõ ràng, tránh trông như đã rời thành công
-                              setConfirmModal(null);
-                              notify.error(`Không thể rời chuyến đi: ${parseErrorMessage(e, 'vui lòng thử lại')}`);
-                            }
-                          }
-                        })}
-                        className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50"
-                        style={{ cursor: 'pointer' as any }}
-                      >
-                        <X size={15} color="#EF4444" />
-                        <Text className="text-xs md:text-sm font-bold text-red-600">Rời chuyến đi</Text>
-                      </Pressable>
-                    )}
-                    {isOwner && (
-                      <Pressable
-                        onPress={handleConfirmDeleteTrip}
-                        className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50"
-                        style={{ cursor: 'pointer' as any }}
-                      >
-                        <Trash2 size={15} color={BRAND_COLORS.danger} />
-                        <Text className="text-xs md:text-sm font-bold text-red-600">Xóa</Text>
-                      </Pressable>
-                    )}
-                  </>
-                )}
               </View>
             </View>
           </View>
@@ -1638,10 +1613,10 @@ export default function TripDetail() {
           <View className="gap-6">
             <View className="flex-row items-center justify-between flex-wrap gap-3">
               <View className="flex-row items-center gap-2">
-                <Calendar size={20} color="#0f4c5c" />
+                <Calendar size={20} color={WEB_THEME.primary} />
                 <Text
                   className="text-xl font-extrabold"
-                  style={{ color: '#0f4c5c' }}
+                  style={{ color: WEB_THEME.primary }}
                 >
                   Lịch trình & Lộ trình di chuyển
                 </Text>
@@ -1678,11 +1653,22 @@ export default function TripDetail() {
               lockedItems={lockedItems}
               readOnly={!canEdit}
               isDetailPage={true}
+              showRouteMap={showRouteMap}
+              onToggleRouteMap={() => setShowRouteMap(visible => !visible)}
+              showTimeline={showTimeline}
+              onToggleTimeline={() => setShowTimeline(visible => !visible)}
+              showTripActions={showTripActions}
+              onToggleTripActions={() => setShowTripActions(visible => !visible)}
+              tripActions={tripActions}
+              routeMapViewports={routeMapViewports}
               isUserPro={canUseProFeatures}
               tripId={trip.id}
               creationMode={trip?.preferences?.creation_mode || 'ai_auto'}
               onUpgradePro={handleUpgradeTripToPro}
-              onBackToCollecting={() => setShowDetailLiveMapModal(true)}
+              onBackToCollecting={slot => {
+                setTargetCalendarSlot(slot ?? null);
+                setShowDetailLiveMapModal(true);
+              }}
               onOpenManualAdd={openAddItem}
               onOpenAiAssistant={() => {
                 if (openChatbot) {
@@ -1700,7 +1686,7 @@ export default function TripDetail() {
               <Reveal key={`weather-${activeDay.id}`}>
                 <View className="bg-brand-bgAlt p-5 rounded-2xl border border-brand-line/50 gap-3">
                   <View className="flex-row items-center gap-1.5">
-                    <ThermometerSun size={16} color={BRAND_COLORS.primary} />
+                    <ThermometerSun size={16} color={WEB_THEME.primary} />
                     <Text className="font-bold text-brand-text text-sm">Dự báo thời tiết ngày</Text>
                   </View>
                   <View className="p-4 rounded-xl bg-brand-bg border border-brand-line/30 flex-row justify-between items-center">
@@ -1723,7 +1709,7 @@ export default function TripDetail() {
             {trip.revisions && trip.revisions.length > 0 && (
               <View className="p-5 rounded-2xl bg-brand-bgAlt border border-brand-line/50 gap-4">
                 <View className="flex-row items-center gap-1.5">
-                  <Activity size={16} color={BRAND_COLORS.primary} />
+                  <Activity size={16} color={WEB_THEME.primary} />
                   <Text className="font-bold text-brand-text text-sm">Nhật ký điều chỉnh ({trip.revisions.length})</Text>
                 </View>
                 {trip.revisions.slice(0, 5).map((rev, rIdx) => (
@@ -1768,7 +1754,7 @@ export default function TripDetail() {
             <View className="p-8 gap-6">
               <View className="flex-row justify-between items-center border-b border-brand-line/35 pb-4">
                 <View className="flex-row items-center gap-2">
-                  <Sparkles size={20} color={BRAND_COLORS.primary} />
+                  <Sparkles size={20} color={WEB_THEME.primary} />
                   <Text className="font-display font-extrabold text-lg text-brand-text">Đề xuất lịch trình từ AI</Text>
                 </View>
                 <Pressable onPress={() => setPreviewOpen(false)} className="p-1 rounded bg-brand-line/10">
@@ -1784,7 +1770,7 @@ export default function TripDetail() {
               )}
               {proposedItinerary.expert_advice && (
                 <View className="p-4 rounded-2xl bg-brand-primary/10 border border-brand-primary/30 flex-row gap-3 items-start">
-                  <Sparkles size={18} color={BRAND_COLORS.primary} />
+                  <Sparkles size={18} color={WEB_THEME.primary} />
                   <View className="flex-1">
                     <Text className="text-[10px] font-extrabold text-brand-primary uppercase tracking-wider mb-1">Tư vấn chuyên gia:</Text>
                     <Text className="text-xs text-brand-textSoft font-serif italic">{proposedItinerary.expert_advice}</Text>
@@ -1909,14 +1895,14 @@ export default function TripDetail() {
             <View className="p-8 gap-6">
               <View className="flex-row justify-between items-center border-b border-brand-line/35 pb-4">
                 <View className="flex-row items-center gap-2">
-                  {isAddingNewItem ? <Plus size={20} color={BRAND_COLORS.primary} /> : <PenLine size={20} color={BRAND_COLORS.primary} />}
+                  {isAddingNewItem ? <Plus size={20} color={WEB_THEME.primary} /> : <PenLine size={20} color={WEB_THEME.primary} />}
                   <View>
                     <Text className="font-display font-extrabold text-lg text-brand-text">
                       {isAddingNewItem ? 'Thêm địa điểm từ link Google Maps' : 'Chỉnh sửa hoạt động'}
                     </Text>
                     {isAddingNewItem && (
                       <Text className="text-xs text-brand-textSoft">
-                        Địa điểm sẽ vào Giỏ chờ để bạn tự do kéo thả xếp ngày & giờ trên lịch trình.
+                        {targetCalendarSlot && `Ngày ${targetCalendarSlot.day} · ${formatCalendarTime(targetCalendarSlot.minute)}`}
                       </Text>
                     )}
                   </View>
@@ -1995,11 +1981,12 @@ export default function TripDetail() {
                   <Text className="text-xs font-bold text-brand-textSoft">Hủy bỏ</Text>
                 </Pressable>
                 <Pressable
-                  testID={isAddingNewItem ? "btn-add-to-cart-submit" : "btn-save-activity"}
+                  testID={isAddingNewItem ? "btn-add-to-calendar-submit" : "btn-save-activity"}
                   onPress={() => {
                     if (!editTitle.trim()) return;
 
                     if (isAddingNewItem) {
+                      if (!targetCalendarSlot) return;
                       const center = getCityCenterCoords(trip?.destination_city || 'Hà Nội');
                       const newStandbyItem: StandbyPlaceItem = {
                         id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2011,12 +1998,8 @@ export default function TripDetail() {
                         lat: editCoords?.lat ?? center.lat,
                         lng: editCoords?.lng ?? center.lng,
                       };
-                      handleEventDelta({ type: 'add_standby', standbyItem: newStandbyItem });
+                      schedulePlaceInSlot(newStandbyItem, targetCalendarSlot);
                       setEditOpen(false);
-                      setAppToast({
-                        text: `✓ Đã thêm "${editTitle.trim()}" vào Giỏ chờ! Bạn có thể kéo thả lên lịch trình ngày bất kỳ.`,
-                        type: 'cart',
-                      });
                       return;
                     }
 
@@ -2047,7 +2030,7 @@ export default function TripDetail() {
                 >
                   {(!isAddingNewItem && editMutation.isPending) ? <ActivityIndicator size="small" color="white" /> : <Check size={16} color="white" />}
                   <Text className="text-white text-xs font-bold">
-                    {(!isAddingNewItem && editMutation.isPending) ? 'Đang lưu...' : (isAddingNewItem ? '🛒 Thêm vào Giỏ chờ' : 'Lưu thay đổi')}
+                    {(!isAddingNewItem && editMutation.isPending) ? 'Đang lưu...' : (isAddingNewItem ? 'Thêm vào lịch' : 'Lưu thay đổi')}
                   </Text>
                 </Pressable>
               </View>
@@ -2064,7 +2047,7 @@ export default function TripDetail() {
               <View className="flex-row justify-between items-center border-b border-brand-line/35 pb-4">
                 <View className="gap-1">
                   <View className="flex-row items-center gap-2">
-                    <Sparkles size={20} color={BRAND_COLORS.accent} />
+                    <Sparkles size={20} color={WEB_THEME.accent} />
                     <Text className="font-display font-extrabold text-lg text-brand-text">AI Thay Thế Hoạt Động</Text>
                   </View>
                   <Text className="text-xs text-brand-textSoft">Thay thế: <Text className="font-bold text-brand-text">"{aiReplaceItem.title}"</Text></Text>
@@ -2080,7 +2063,7 @@ export default function TripDetail() {
                   onPress={() => setReplaceTab('manual')}
                   className={`flex-row items-center gap-1.5 px-3.5 py-2 rounded-xl ${replaceTab === 'manual' ? 'bg-brand-primary text-white' : 'bg-brand-bgAlt border border-brand-line/40'}`}
                 >
-                  <MapPin size={14} color={replaceTab === 'manual' ? '#fff' : BRAND_COLORS.primary} />
+                  <MapPin size={14} color={replaceTab === 'manual' ? '#fff' : WEB_THEME.primary} />
                   <Text className={`text-xs font-bold ${replaceTab === 'manual' ? 'text-white' : 'text-brand-text'}`}>
                     📍 Tìm kiếm & Chọn từ {trip.destination_city}
                   </Text>
@@ -2089,7 +2072,7 @@ export default function TripDetail() {
                   onPress={() => setReplaceTab('ai')}
                   className={`flex-row items-center gap-1.5 px-3.5 py-2 rounded-xl ${replaceTab === 'ai' ? 'bg-brand-accent text-white' : 'bg-brand-bgAlt border border-brand-line/40'}`}
                 >
-                  <Sparkles size={14} color={replaceTab === 'ai' ? '#fff' : BRAND_COLORS.accent} />
+                  <Sparkles size={14} color={replaceTab === 'ai' ? '#fff' : WEB_THEME.accent} />
                   <Text className={`text-xs font-bold ${replaceTab === 'ai' ? 'text-white' : 'text-brand-text'}`}>
                     ✨ AI Gợi Ý Tự Động
                   </Text>
@@ -2185,7 +2168,7 @@ export default function TripDetail() {
 
                   {loadingPool ? (
                     <View className="py-8 items-center gap-2">
-                      <ActivityIndicator size="small" color={BRAND_COLORS.primary} />
+                      <ActivityIndicator size="small" color={WEB_THEME.primary} />
                       <Text className="text-xs text-brand-textSoft font-semibold">Đang tải kho địa điểm thực tế...</Text>
                     </View>
                   ) : (
@@ -2289,7 +2272,7 @@ export default function TripDetail() {
 
                   {fetchingAlts ? (
                     <View className="py-12 items-center gap-3">
-                      <ActivityIndicator size="large" color={BRAND_COLORS.accent} />
+                      <ActivityIndicator size="large" color={WEB_THEME.accent} />
                       <Text className="text-xs text-brand-textSoft font-semibold">Gemini đang đề xuất các lựa chọn...</Text>
                     </View>
                   ) : aiAlternatives.length > 0 ? (
@@ -2351,14 +2334,14 @@ export default function TripDetail() {
             <View className="flex-row justify-between items-center border-b border-brand-line/35 pb-3">
               <View className="flex-row items-center gap-2">
                 <View className="w-9 h-9 rounded-xl bg-brand-primary/10 items-center justify-center">
-                  <MapPin size={20} color={BRAND_COLORS.primary} />
+                  <MapPin size={20} color={WEB_THEME.primary} />
                 </View>
                 <View>
                   <Text className="font-display font-extrabold text-base text-brand-text">
                     Thêm địa điểm từ ViVu Map ({trip?.destination_city || 'Điểm đến'})
                   </Text>
                   <Text className="text-xs text-brand-textSoft">
-                    Chọn địa điểm thực tế thêm tiếp vào giỏ chờ (giữ nguyên lịch cũ)
+                    {targetCalendarSlot ? `Chọn một địa điểm cho Ngày ${targetCalendarSlot.day} · ${formatCalendarTime(targetCalendarSlot.minute)}` : 'Chọn địa điểm để thêm vào giỏ chờ'}
                   </Text>
                 </View>
               </View>
@@ -2493,12 +2476,12 @@ export default function TripDetail() {
                         ) : (
                           <Pressable
                             testID={`btn-pick-live-place-${idx}`}
-                            style={{ backgroundColor: isSelected ? '#059669' : '#0c77b0' }}
+                            style={{ backgroundColor: isSelected ? '#059669' : WEB_THEME.accent }}
                             onPress={() => {
                               if (isSelected) {
                                 setTempSelectedPlaces(prev => prev.filter(tp => tp.name !== placeName));
                               } else {
-                                setTempSelectedPlaces(prev => [...prev, place]);
+                                setTempSelectedPlaces(prev => targetCalendarSlot ? [place] : [...prev, place]);
                               }
                             }}
                             className={`px-3 py-1.5 rounded-xl flex-row items-center gap-1 ${
@@ -2506,7 +2489,7 @@ export default function TripDetail() {
                             }`}
                           >
                             <Text className="text-white text-xs font-bold">
-                              {isSelected ? '✓ Đã chọn' : '+ Thêm vào giỏ'}
+                              {isSelected ? '✓ Đã chọn' : targetCalendarSlot ? '+ Chọn' : '+ Thêm vào giỏ'}
                             </Text>
                           </Pressable>
                         )}
@@ -2550,11 +2533,8 @@ export default function TripDetail() {
                         lat: p.lat ?? center.lat,
                         lng: p.lng ?? center.lng,
                       }));
-                      newStandbyItems.forEach(standbyItem => handleEventDelta({ type: 'add_standby', standbyItem }));
-                      setAppToast({
-                        text: `✓ Đã bổ sung ${tempSelectedPlaces.length} địa điểm mới vào Giỏ chờ! Bạn có thể kéo thả lên lịch trình ngay.`,
-                        type: 'cart',
-                      });
+                      if (targetCalendarSlot) schedulePlaceInSlot(newStandbyItems[0], targetCalendarSlot);
+                      else newStandbyItems.forEach(standbyItem => handleEventDelta({ type: 'add_standby', standbyItem }));
                     }
                     setShowDetailLiveMapModal(false);
                     setTempSelectedPlaces([]);
@@ -2565,7 +2545,7 @@ export default function TripDetail() {
                 >
                   <Check size={14} color="#FFFFFF" />
                   <Text className="text-white text-xs font-bold">
-                    ✓ OK - Quay lại lịch trình {tempSelectedPlaces.length > 0 ? `(+${tempSelectedPlaces.length})` : ''}
+                    {targetCalendarSlot ? 'Thêm vào lịch' : 'Quay lại lịch trình'} {tempSelectedPlaces.length > 0 ? `(+${tempSelectedPlaces.length})` : ''}
                   </Text>
                 </Pressable>
               </View>
@@ -2629,14 +2609,14 @@ export default function TripDetail() {
       {Platform.OS === 'web' && (
         <View className="print-only-container" style={{ display: 'none' } as any}>
           {/* Header info */}
-          <View style={{ borderBottomWidth: 2, borderBottomColor: '#0f4c5c', paddingBottom: 15, marginBottom: 25 }}>
+          <View style={{ borderBottomWidth: 2, borderBottomColor: WEB_THEME.primary, paddingBottom: 15, marginBottom: 25 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#0f4c5c', marginBottom: 8 }}>{trip.title}</Text>
+                <Text style={{ fontSize: 24, fontWeight: 'bold', color: WEB_THEME.primary, marginBottom: 8 }}>{trip.title}</Text>
                 <Text style={{ fontSize: 13, color: '#555555' }}>📍 Điểm đến: <Text style={{ fontWeight: 'bold' }}>{trip.destination_city}</Text></Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#0f4c5c', marginBottom: 4 }}>ViVu Planner</Text>
+                <Text style={{ fontSize: 18, fontWeight: 'bold', color: WEB_THEME.primary, marginBottom: 4 }}>ViVu Planner</Text>
                 <Text style={{ fontSize: 11, color: '#777777' }}>Lịch trình du lịch cá nhân hóa</Text>
               </View>
             </View>
@@ -2659,7 +2639,7 @@ export default function TripDetail() {
             return (
               <View key={day.id} className="print-day-block" style={{ marginBottom: 25 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#dddddd', paddingBottom: 6, marginBottom: 12 }}>
-                  <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#0f4c5c' }}>
+                  <Text style={{ fontSize: 16, fontWeight: 'bold', color: WEB_THEME.primary }}>
                     Ngày 0{day.day_number}: {formatDate(day.date)}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -2669,7 +2649,7 @@ export default function TripDetail() {
                 </View>
 
                 {Boolean(day.weather_summary?.note) ? (
-                  <View style={{ backgroundColor: '#f9f9f9', padding: 8, borderRadius: 6, marginBottom: 12, borderLeftWidth: 3, borderLeftColor: '#0f4c5c' }}>
+                  <View style={{ backgroundColor: '#f9f9f9', padding: 8, borderRadius: 6, marginBottom: 12, borderLeftWidth: 3, borderLeftColor: WEB_THEME.primary }}>
                     <Text style={{ fontSize: 11, fontStyle: 'italic', color: '#555555' }}>☀️ Thời tiết: {day.weather_summary?.note}</Text>
                   </View>
                 ) : null}
@@ -2679,10 +2659,10 @@ export default function TripDetail() {
                 ) : (
                   <View style={{ gap: 12 }}>
                     {items.map((item) => (
-                      <View key={item.id} style={{ borderWidth: 1, borderColor: '#eeeeee', borderRadius: 8, padding: 10, backgroundColor: '#ffffff' }}>
+                      <View key={item.id} style={{ borderWidth: 1, borderColor: '#eeeeee', borderRadius: 8, padding: 10, backgroundColor: WEB_THEME.card }}>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <Text style={{ fontSize: 9, fontWeight: 'bold', color: '#0f4c5c', backgroundColor: '#E0F2FE', paddingVertical: 2, paddingHorizontal: 6, borderRadius: 4 }}>
+                            <Text style={{ fontSize: 9, fontWeight: 'bold', color: WEB_THEME.primary, backgroundColor: '#E0F2FE', paddingVertical: 2, paddingHorizontal: 6, borderRadius: 4 }}>
                               {ITEM_TYPE_LABELS[item.item_type] || 'Khác'}
                             </Text>
                             {Boolean((item as any).partner_id || (item as any).is_pro_partner || (item as any).is_partner || ((item as any).i18n as any)?.is_pro_partner || ((item as any).i18n as any)?.partner_id) && (
@@ -2697,7 +2677,7 @@ export default function TripDetail() {
                             ) : null}
                           </View>
                           {Boolean(hasOfficialCost(item.estimated_cost)) ? (
-                            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#0f4c5c' }}>
+                            <Text style={{ fontSize: 11, fontWeight: 'bold', color: WEB_THEME.primary }}>
                               {formatCost(item.estimated_cost, item.item_type)}
                             </Text>
                           ) : null}

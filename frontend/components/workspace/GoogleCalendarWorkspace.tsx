@@ -23,6 +23,7 @@ if (Platform.OS !== 'web') {
 }
 import {
   Calendar,
+  ChevronDown,
   Clock,
   MapPin,
   GripVertical,
@@ -44,6 +45,7 @@ import {
 } from 'lucide-react-native';
 import { BRAND_COLORS } from '../../constants';
 import { api } from '../../lib/api';
+import { WEB_THEME } from '../../lib/webAppearance';
 import { useRealtimeChannel, tripTopic } from '../../lib/realtime';
 import { formatCalendarTime, MINUTES_PER_DAY, parseCalendarTime } from '../../lib/calendarTime';
 import { getCityCenterCoords } from '../map/CuratedMap';
@@ -266,6 +268,9 @@ export type CalendarDeltaAction =
       timestamp: number;
     };
 
+export type RouteMapViewport = { lat: number; lng: number; zoom: number };
+export type CalendarSlot = { day: number; minute: number };
+
 export interface GoogleCalendarWorkspaceProps {
   cityName: string;
   totalBudget?: number;
@@ -287,11 +292,19 @@ export interface GoogleCalendarWorkspaceProps {
   onStandbyChange?: (standby: StandbyPlaceItem[]) => void;
   readOnly?: boolean;
   isDetailPage?: boolean;
+  showRouteMap?: boolean;
+  onToggleRouteMap?: () => void;
+  showTimeline?: boolean;
+  onToggleTimeline?: () => void;
+  showTripActions?: boolean;
+  onToggleTripActions?: () => void;
+  tripActions?: React.ReactNode;
+  routeMapViewports?: React.RefObject<Record<string, RouteMapViewport>>;
   isUserPro?: boolean;
   tripId?: string;
   creationMode?: string;
   onUpgradePro?: () => void;
-  onOpenManualAdd?: () => void;
+  onOpenManualAdd?: (slot: CalendarSlot) => void;
   onOpenAiAssistant?: () => void;
   travelerCount?: number;
   isOwner?: boolean;
@@ -301,7 +314,7 @@ export interface GoogleCalendarWorkspaceProps {
   externalPatch?: CalendarEventItem[];
   patchTimestamp?: number;
   lockedItems?: Record<string, string>;
-  onBackToCollecting?: () => void;
+  onBackToCollecting?: (slot?: CalendarSlot) => void;
   onEventDelta?: (delta: CalendarDeltaAction) => void;
   externalDelta?: CalendarDeltaAction | null;
 }
@@ -309,6 +322,16 @@ export interface GoogleCalendarWorkspaceProps {
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const PIXELS_PER_MINUTE = 1.6;
 const TIMELINE_GUTTER = 52;
+const BUDGET_VIEWS = [
+  { key: 'planned', label: 'Dự định' },
+  { key: 'spent', label: 'Đã chi' },
+  { key: 'remaining', label: 'Còn lại sau chi' },
+] as const;
+const CALENDAR_TEXT_SIZES = [
+  { label: 'Gọn', offset: 0 },
+  { label: 'Vừa', offset: 1 },
+  { label: 'Lớn', offset: 3 },
+];
 
 function eventStart(event: CalendarEventItem) {
   return event.startHour * 60 + event.startMinute;
@@ -377,6 +400,14 @@ export default function GoogleCalendarWorkspace({
   onStandbyChange,
   readOnly = false,
   isDetailPage = false,
+  showRouteMap = true,
+  onToggleRouteMap,
+  showTimeline = true,
+  onToggleTimeline,
+  showTripActions = true,
+  onToggleTripActions,
+  tripActions,
+  routeMapViewports,
   isUserPro = true,
   tripId,
   creationMode = 'manual',
@@ -397,9 +428,18 @@ export default function GoogleCalendarWorkspace({
 }: GoogleCalendarWorkspaceProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
+  const expandDetailMap = isDetailPage && isDesktop;
 
   const [activeDay, setActiveDay] = useState(1);
+  const mapFrameRef = useRef<HTMLIFrameElement>(null);
+  const localMapViewports = useRef<Record<string, RouteMapViewport>>({});
+  const mapViewports = routeMapViewports ?? localMapViewports;
+  const mapViewKey = `${tripId ?? cityName}:${activeDay}`;
   const [wholeTripBudget, setWholeTripBudget] = useState(false);
+  const [budgetView, setBudgetView] = useState<(typeof BUDGET_VIEWS)[number]>(BUDGET_VIEWS[0]);
+  const [showBudgetViews, setShowBudgetViews] = useState(false);
+  const [calendarTextSize, setCalendarTextSize] = useState(1);
+  const textOffset = isDetailPage ? CALENDAR_TEXT_SIZES[calendarTextSize].offset : 0;
   const [daysCount, setDaysCount] = useState(propDaysCount);
   const [showCartInDetail, setShowCartInDetail] = useState(false);
 
@@ -858,7 +898,7 @@ export default function GoogleCalendarWorkspace({
   const [moveTime, setMoveTime] = useState('');
   const [moveEndTime, setMoveEndTime] = useState<string | null>(null);
   const [moveTimeError, setMoveTimeError] = useState('');
-  const [addActivityOpen, setAddActivityOpen] = useState(false);
+  const [addActivitySlot, setAddActivitySlot] = useState<CalendarSlot | null>(null);
   const timelineScroll = useRef<ScrollView>(null);
 
   const openMoveDialog = (event: CalendarEventItem) => {
@@ -895,6 +935,13 @@ export default function GoogleCalendarWorkspace({
       firstTimelineMinute, lastTimelineMinute).map((tile) => ({ ...tile, dayIndex }))),
     [events, firstTimelineMinute, lastTimelineMinute, timelineDays]
   );
+  const occupiedSlots = useMemo(() => {
+    const slots = new Set<string>();
+    for (const { event, start, end } of timelineTiles) {
+      for (let minute = Math.ceil(start / 30) * 30; minute < end; minute += 30) slots.add(`${event.dayNumber}-${minute}`);
+    }
+    return slots;
+  }, [timelineTiles]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -1818,14 +1865,16 @@ export default function GoogleCalendarWorkspace({
       const day = dayTab ? Number(dayTab.getAttribute('data-testid')?.slice('tab-day-'.length)) : null;
       const track = hit?.closest('[data-testid="calendar-grid-container"]');
       const rect = track?.getBoundingClientRect();
+      const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1;
+      const gutter = TIMELINE_GUTTER * zoom;
       let minute: number | null = null;
       let timelineDay: number | null = null;
-      if (rect && drag.currentX >= rect.left + TIMELINE_GUTTER) {
+      if (rect && drag.currentX >= rect.left + gutter) {
         const days = track?.getAttribute('data-timeline-days')?.split(',').map(Number) ?? [];
-        const column = Math.floor((drag.currentX - rect.left - TIMELINE_GUTTER) / (rect.width - TIMELINE_GUTTER) * days.length);
+        const column = Math.floor((drag.currentX - rect.left - gutter) / (rect.width - gutter) * days.length);
         timelineDay = days[column] ?? null;
         const duration = 'durationMinutes' in drag.item ? drag.item.durationMinutes : drag.item.suggestedDuration || 90;
-        const offset = Math.round((drag.currentY - rect.top - drag.offsetY) / PIXELS_PER_MINUTE);
+        const offset = firstTimelineMinute + Math.round((drag.currentY - rect.top - drag.offsetY) / (PIXELS_PER_MINUTE * zoom));
         minute = drag.type === 'resize' && 'startHour' in drag.item
           ? Math.max(eventStart(drag.item) + 1, Math.min(MINUTES_PER_DAY, offset))
           : Math.max(0, Math.min(latestStart(duration), offset));
@@ -1948,7 +1997,7 @@ export default function GoogleCalendarWorkspace({
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
     };
-  }, [showToast]);
+  }, [showToast, firstTimelineMinute]);
 
   // Quản lý số ngày
   const handleRemoveDay = (dNum: number) => {
@@ -2005,6 +2054,8 @@ export default function GoogleCalendarWorkspace({
 
   // ── HTML GOOGLE MAPS ROUTE PLANNER VIEW ──
   const mapIframeHTML = useMemo(() => {
+    if (!showRouteMap) return '';
+    const savedView = mapViewports.current[mapViewKey];
     const dayPlaces = currentDayEvents.filter((e) => e.lat && e.lng);
     const standbyCoords = standbyList.filter((s) => s.lat && s.lng);
 
@@ -2134,8 +2185,18 @@ export default function GoogleCalendarWorkspace({
   <div id="route-banner" class="route-banner" style="display: none;"></div>
   <div id="map"></div>
   <script>
-    const map = L.map('map', { zoomControl: false }).setView([${centerLat}, ${centerLng}], 13);
+    const savedView = ${JSON.stringify(savedView ?? null)};
+    const map = L.map('map', { zoomControl: false }).setView(
+      savedView ? [savedView.lat, savedView.lng] : [${centerLat}, ${centerLng}], savedView ? savedView.zoom : 13
+    );
     L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+    function postMapMessage(payload) {
+      const { lat, lng } = map.getCenter();
+      const message = { ...payload, day: ${activeDay}, viewport: { lat, lng, zoom: map.getZoom() } };
+      if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message));
+      else window.parent.postMessage(message, '*');
+    }
 
     // Google Maps Roadmap Tiles
     const gLayer = L.tileLayer('https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
@@ -2162,7 +2223,7 @@ export default function GoogleCalendarWorkspace({
       const timeStr = String(p.startHour).padStart(2, '0') + ':' + String(p.startMinute || 0).padStart(2, '0');
 
       const pinHtml = \`
-        <div class="gmap-pin-container" onclick="parent.postMessage({ type: 'MAP_SELECT_EVENT', eventId: '\${p.id}' }, '*')">
+        <div class="gmap-pin-container" onclick="postMapMessage({ type: 'MAP_SELECT_EVENT', eventId: '\${p.id}' })">
           <div class="gmap-pin-time">\${timeStr}</div>
           <div class="gmap-pin-circle">
             \${orderNum === 1 ? '<div class="gmap-pin-pulse"></div>' : ''}
@@ -2188,7 +2249,7 @@ export default function GoogleCalendarWorkspace({
             <div class="popup-meta">Khung giờ: \${timeStr} · Ngày ${activeDay}</div>
             <div class="popup-cost">Chi phí: \${costStr}</div>
             <div style="font-size:10px; color:#5F6368; line-height:1.3; margin-bottom:8px;">\${p.address || ''}</div>
-            <button class="popup-btn" onclick="parent.postMessage({ type: 'MAP_SELECT_EVENT', eventId: '\${p.id}' }, '*')">
+            <button class="popup-btn" onclick="postMapMessage({ type: 'MAP_SELECT_EVENT', eventId: '\${p.id}' })">
               🔍 Xem trên Lịch trình
             </button>
           </div>
@@ -2219,11 +2280,11 @@ export default function GoogleCalendarWorkspace({
             <div style="font-size:10px; font-weight:800; color:#B06000; text-transform:uppercase;">🛒 ĐANG TRONG GIỎ CHỜ</div>
             <div class="popup-title">\${s.name}</div>
             <div class="popup-cost">\${costStr}</div>
-            <button class="popup-btn" style="background:#FBBC04; color:#202124;" onclick="parent.postMessage({ type: 'MAP_ADD_PLACE', placeId: '\${s.id}' }, '*')">
+            <button class="popup-btn" style="background:#FBBC04; color:#202124;" onclick="postMapMessage({ type: 'MAP_ADD_PLACE', placeId: '\${s.id}' })">
               ➕ Đặt vào Lịch Ngày ${activeDay}
             </button>
           </div>
-        \`);
+        \`, { autoPanPaddingTopLeft: [12, dayPlaces.length ? 72 : 12], autoPanPaddingBottomRight: [12, 12] });
     });
 
     // 3. Vẽ Polyline Lộ trình OSRM kết nối các điểm 1 -> 2 -> 3...
@@ -2292,42 +2353,48 @@ export default function GoogleCalendarWorkspace({
       }
     }
 
-    if (bounds.isValid()) {
-      setTimeout(() => map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 }), 200);
-    }
+    if (!savedView && bounds.isValid()) map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16, animate: false });
+    map.on('moveend', () => postMapMessage({ type: 'MAP_VIEWPORT' }));
+    postMapMessage({ type: 'MAP_VIEWPORT' });
   </script>
 </body>
 </html>`;
-  }, [currentDayEvents, standbyList, activeDay, centerLat, centerLng, cityName]);
+  }, [showRouteMap, currentDayEvents, standbyList, activeDay, centerLat, centerLng, cityName, mapViewports, mapViewKey]);
 
-  // Lắng nghe postMessage từ iframe map
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      const listener = (evt: MessageEvent) => {
-        try {
-          const d = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
-          if (d && d.type === 'MAP_ADD_PLACE' && d.placeId) {
-            const item = standbyList.find((s) => s.id === d.placeId);
-            if (item) {
-              addPlaceToCalendar(item);
-            }
-          } else if (d && d.type === 'MAP_SELECT_EVENT' && d.eventId) {
-            setHighlightedEventId(d.eventId);
-            setTimeout(() => setHighlightedEventId(null), 3000);
-          }
-        } catch (e) {}
-      };
-      window.addEventListener('message', listener);
-      return () => window.removeEventListener('message', listener);
+  const handleRouteMapMessage = (message: unknown) => {
+    let data;
+    try { data = typeof message === 'string' ? JSON.parse(message) : message; }
+    catch { return; }
+    if (data?.day !== activeDay) return;
+    const view = data.viewport;
+    if (view && Number.isFinite(view.lat) && Math.abs(view.lat) <= 90 && Number.isFinite(view.lng)
+      && Number.isInteger(view.zoom) && view.zoom >= 0 && view.zoom <= 20) {
+      mapViewports.current[mapViewKey] = { lat: view.lat, lng: view.lng, zoom: view.zoom };
     }
-  }, [standbyList, events, activeDay]);
+    if (data.type === 'MAP_ADD_PLACE') {
+      const item = standbyList.find(place => place.id === data.placeId);
+      if (item) addPlaceToCalendar(item);
+    } else if (data.type === 'MAP_SELECT_EVENT' && typeof data.eventId === 'string') {
+      setHighlightedEventId(data.eventId);
+      setTimeout(() => setHighlightedEventId(null), 3000);
+    }
+  };
+
+  useEffect(() => {
+    if (!showRouteMap || Platform.OS !== 'web') return;
+    const listener = (event: MessageEvent) => {
+      if (event.source === mapFrameRef.current?.contentWindow) handleRouteMapMessage(event.data);
+    };
+    window.addEventListener('message', listener);
+    return () => window.removeEventListener('message', listener);
+  }, [showRouteMap, handleRouteMapMessage]);
 
   return (
     <View
       testID="google-calendar-workspace"
       style={{
         width: '100%',
-        backgroundColor: '#FFFFFF',
+        backgroundColor: WEB_THEME.card,
         borderRadius: 24,
         overflow: 'hidden',
         borderWidth: 1,
@@ -2340,7 +2407,7 @@ export default function GoogleCalendarWorkspace({
         style={{
           paddingHorizontal: isDesktop ? 20 : 14,
           paddingVertical: 12,
-          backgroundColor: '#FAFAFA',
+          backgroundColor: WEB_THEME.page,
           borderBottomWidth: 1,
           borderBottomColor: 'rgba(27,36,32,0.08)',
           flexDirection: 'row',
@@ -2356,7 +2423,7 @@ export default function GoogleCalendarWorkspace({
               width: 36,
               height: 36,
               borderRadius: 12,
-              backgroundColor: '#1A73E8',
+              backgroundColor: WEB_THEME.accent,
               alignItems: 'center',
               justifyContent: 'center',
               flexShrink: 0,
@@ -2376,6 +2443,18 @@ export default function GoogleCalendarWorkspace({
           </View>
         </View>
 
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {[
+            { id: 'toggle-trip-actions', label: 'thao tác', visible: showTripActions, onPress: onToggleTripActions },
+            { id: 'toggle-route-map', label: 'bản đồ', visible: showRouteMap, onPress: onToggleRouteMap },
+            { id: 'toggle-calendar-timeline', label: 'lịch', visible: showTimeline, onPress: onToggleTimeline },
+          ].map(({ id, label, visible, onPress }) => onPress && (
+            <Pressable key={id} accessibilityRole="button" testID={id} onPress={onPress}
+              className="rounded-lg border border-brand-accent/30 bg-brand-accent/10 px-2.5 py-2">
+              <Text className="text-xs font-bold text-brand-accent">{visible ? 'Ẩn ' : 'Hiện '}{label}</Text>
+            </Pressable>
+          ))}
+        </View>
       </View>
 
       {/* Day Tabs Bar */}
@@ -2385,7 +2464,7 @@ export default function GoogleCalendarWorkspace({
           alignItems: 'center',
           paddingHorizontal: 16,
           paddingVertical: 10,
-          backgroundColor: '#FFFFFF',
+          backgroundColor: WEB_THEME.card,
           borderBottomWidth: 1,
           borderBottomColor: 'rgba(27,36,32,0.06)',
           gap: 8,
@@ -2395,7 +2474,7 @@ export default function GoogleCalendarWorkspace({
           {isDetailPage && (
             <Pressable accessibilityRole="button" accessibilityState={{ selected: wholeTripBudget }}
               onPress={() => setWholeTripBudget(true)}
-              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: wholeTripBudget ? '#1A73E8' : '#F1F3F4' }}>
+              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: wholeTripBudget ? WEB_THEME.accent : '#F1F3F4' }}>
               <Text style={{ fontSize: 12, fontWeight: '800', color: wholeTripBudget ? '#FFFFFF' : '#3C4043' }}>Cả chuyến</Text>
             </Pressable>
           )}
@@ -2417,12 +2496,12 @@ export default function GoogleCalendarWorkspace({
                   backgroundColor: isHoveredTab
                     ? 'rgba(26,115,232,0.2)'
                     : isActive
-                    ? '#1A73E8'
+                    ? WEB_THEME.accent
                     : '#F1F3F4',
                   borderRadius: 10,
                   borderWidth: isHoveredTab ? 2 : 1,
                   borderStyle: isHoveredTab ? 'dashed' : 'solid',
-                  borderColor: isHoveredTab ? '#1A73E8' : isActive ? '#1A73E8' : 'rgba(27,36,32,0.08)',
+                  borderColor: isHoveredTab || isActive ? WEB_THEME.accent : 'rgba(27,36,32,0.08)',
                   paddingLeft: 12,
                   paddingRight: !isDetailPage && daysCount > 1 && !readOnly ? 6 : 12,
                   paddingVertical: 7,
@@ -2488,11 +2567,20 @@ export default function GoogleCalendarWorkspace({
       </View>
 
       {isDetailPage && (
-        <View testID="trip-budget-summary" style={{ padding: 12, gap: 8, backgroundColor: '#E8F3F7' }}>
+        <View testID="trip-budget-summary" style={{ padding: 12, gap: 10, backgroundColor: '#E8F3F7' }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <Text style={{ fontWeight: '800', color: '#0F4C5C' }}>
-              Ngân sách · {wholeTripBudget ? 'Cả chuyến' : 'Ngày ' + activeDay}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F4C5C' }}>
+                Ngân sách · {wholeTripBudget ? 'Cả chuyến' : 'Ngày ' + activeDay}
+              </Text>
+              <Pressable testID="budget-view-select" accessibilityRole="button" accessibilityState={{ expanded: showBudgetViews }}
+                accessibilityLabel={'Hiển thị ngân sách · ' + budgetView.label}
+                onPress={() => setShowBudgetViews(open => !open)}
+                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={{ color: '#0F4C5C', fontSize: 13, fontWeight: '700' }}>{budgetView.label}</Text>
+                <ChevronDown size={14} color="#0F4C5C" />
+              </Pressable>
+            </View>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               {canEditBudget !== false && (
                 <Pressable testID="btn-record-expense-header" accessibilityRole="button" onPress={() => openAddExpenseModal(activeDay)}
@@ -2506,16 +2594,34 @@ export default function GoogleCalendarWorkspace({
               </Pressable>
             </View>
           </View>
+          {showBudgetViews && (
+            <View style={{ alignSelf: 'flex-start', minWidth: 158, padding: 4, borderRadius: 8, backgroundColor: '#FFFFFF' }}>
+              {BUDGET_VIEWS.map(option => (
+                <Pressable key={option.key} accessibilityRole="button" accessibilityState={{ selected: option.key === budgetView.key }}
+                  onPress={() => { setBudgetView(option); setShowBudgetViews(false); }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, backgroundColor: option.key === budgetView.key ? '#E8F3F7' : '#FFFFFF' }}>
+                  <Text style={{ color: '#0F4C5C', fontSize: 13, fontWeight: option.key === budgetView.key ? '800' : '600' }}>{option.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
-            {[{ key: 'total', label: 'Tổng', ...budgetSummary }, ...budgetSummary.categories].map(row => (
-              <View key={row.key} style={{ minWidth: 132, padding: 8, borderRadius: 8, backgroundColor: '#FFFFFF', gap: 2 }}>
-                <Text style={{ color: '#0F4C5C', fontWeight: '800', fontSize: 12 }}>{row.label}</Text>
-                {wholeTripBudget && <Text style={{ fontSize: 11 }}>Dự kiến {row.planned == null ? '—' : formatPlaceCost(row.planned)}</Text>}
-                <Text style={{ fontSize: 11 }}>Ước tính {row.unknown && !row.estimate ? '—' : formatPlaceCost(row.estimate)}{row.unknown ? ' · thiếu ' + row.unknown : ''}</Text>
-                <Text style={{ fontSize: 11 }}>Đã chi {formatPlaceCost(row.spent)}</Text>
-                {wholeTripBudget && row.planned != null && <Text style={{ fontSize: 11 }}>Còn lại {formatPlaceCost(row.planned - row.spent)}</Text>}
-              </View>
-            ))}
+            {[{ key: 'total', label: 'Tổng', ...budgetSummary }, ...budgetSummary.categories].map(row => {
+              const planned = wholeTripBudget ? row.planned : row.unknown && !row.estimate ? null : row.estimate;
+              const remaining = planned !== null && (wholeTripBudget || row.unknown === 0) ? planned - row.spent : null;
+              const amount = budgetView.key === 'spent' ? row.spent : budgetView.key === 'remaining' ? remaining : planned;
+              return (
+                <View key={row.key} testID={'budget-category-' + row.key} style={{ minWidth: 136, padding: 10, borderRadius: 8, backgroundColor: '#FFFFFF', gap: 4 }}>
+                  <Text style={{ color: '#0F4C5C', fontWeight: '700', fontSize: 13 }}>{row.label}</Text>
+                  <Text style={{ fontSize: 17, fontWeight: '800', color: amount !== null && amount < 0 ? '#B91C1C' : '#0F4C5C' }}>
+                    {amount === null ? '—' : formatPlaceCost(amount)}
+                  </Text>
+                  {!wholeTripBudget && budgetView.key !== 'spent' && row.unknown > 0 && (
+                    <Text style={{ fontSize: 11, color: '#5F6368' }}>Thiếu giá {row.unknown} điểm</Text>
+                  )}
+                </View>
+              );
+            })}
           </ScrollView>
         </View>
       )}
@@ -2524,13 +2630,23 @@ export default function GoogleCalendarWorkspace({
       <View
         style={{
           flexDirection: isDesktop ? 'row' : 'column',
-          minHeight: 760,
+          minHeight: showTimeline || (expandDetailMap && showRouteMap) ? 760 : undefined,
         }}
       >
+        {showTripActions && tripActions && (
+          <View testID="trip-action-panel" className="border-brand-line bg-brand-bgAlt/30" style={{
+            width: isDesktop && (showRouteMap || showTimeline) ? 158 : undefined,
+            padding: 12,
+            borderRightWidth: isDesktop ? 1 : 0,
+            borderBottomWidth: isDesktop ? 0 : 1,
+          }}>
+            {tripActions}
+          </View>
+        )}
         {/* ══════════════════════════════════════════════════════════ */}
         {/* CỘT TRÁI (LEFT PANEL): TABS NGÀY 1, 2, 3 + BẢN ĐỒ MAP     */}
         {/* ══════════════════════════════════════════════════════════ */}
-        <View
+        {showRouteMap && <View
           style={{
             flex: isDesktop ? 1.05 : undefined,
             width: isDesktop ? undefined : '100%',
@@ -2548,10 +2664,9 @@ export default function GoogleCalendarWorkspace({
             style={
               Platform.OS === 'web'
                 ? {
-                    height: windowWidth < 640 ? 260 : 320,
                     width: '100%',
-                    position: 'relative',
-                    backgroundColor: '#F8F9FA',
+                    flexGrow: expandDetailMap ? 1 : undefined,
+                    backgroundColor: WEB_THEME.page,
                   }
                 : {
                     width: '100%',
@@ -2561,40 +2676,22 @@ export default function GoogleCalendarWorkspace({
           >
             {Platform.OS === 'web' ? (
               <>
-                <iframe
-                  title="Bản đồ lộ trình ViVu"
-                  srcDoc={mapIframeHTML}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    border: 'none',
-                    display: 'block',
-                  }}
-                />
-
-                {/* Thanh tóm tắt lộ trình ngày tiện ích (Overlay trên cùng) */}
+                {/* Thanh tóm tắt lộ trình ngày */}
                 <View
                   style={{
-                    position: 'absolute',
-                    top: 10,
-                    left: 10,
-                    right: 10,
-                    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                    backgroundColor: WEB_THEME.card,
                     paddingHorizontal: 12,
                     paddingVertical: 7,
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: 'rgba(26,115,232,0.25)',
+                    borderBottomWidth: 1,
+                    borderBottomColor: 'rgba(27,36,32,0.08)',
                     flexDirection: 'row',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.12)' as any,
-                    zIndex: 10,
                   }}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
-                    <Car size={14} color="#1A73E8" />
+                    <Car size={14} color={WEB_THEME.accent} />
                     <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '800', color: '#1B2420', flex: 1 }}>
                       🚗 Lộ trình Ngày {activeDay}: {currentDayEvents.length} điểm
                     </Text>
@@ -2610,7 +2707,7 @@ export default function GoogleCalendarWorkspace({
                         paddingHorizontal: 8,
                         paddingVertical: 4,
                         borderRadius: 6,
-                        backgroundColor: '#1A73E8',
+                        backgroundColor: WEB_THEME.accent,
                         cursor: 'pointer' as any,
                       }}
                     >
@@ -2621,23 +2718,30 @@ export default function GoogleCalendarWorkspace({
                   )}
                 </View>
 
-                {/* Map Legend Overlay ở góc dưới */}
+                <iframe
+                  ref={mapFrameRef}
+                  title="Bản đồ lộ trình ViVu"
+                  srcDoc={mapIframeHTML}
+                  style={{
+                    width: '100%',
+                    flex: expandDetailMap ? 1 : undefined,
+                    minHeight: expandDetailMap ? 540 : undefined,
+                    height: expandDetailMap ? undefined : isDesktop && !showTimeline ? 540 : windowWidth < 640 ? 260 : 320,
+                    border: 'none',
+                    display: 'block',
+                  }}
+                />
+
                 <View
                   style={{
-                    position: 'absolute',
-                    bottom: 10,
-                    left: 10,
-                    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                    paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 6,
-                    borderWidth: 1,
-                    borderColor: 'rgba(0,0,0,0.1)',
+                    backgroundColor: WEB_THEME.card,
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                    borderBottomWidth: 1,
+                    borderBottomColor: 'rgba(27,36,32,0.08)',
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: 10,
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.08)' as any,
-                    zIndex: 10,
                   }}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -2654,28 +2758,6 @@ export default function GoogleCalendarWorkspace({
                   </View>
                 </View>
 
-                {/* Thông báo hướng dẫn nhẹ nhàng khi ngày chưa có điểm nào */}
-                {currentDayEvents.length === 0 && (
-                  <View
-                    style={{
-                      position: 'absolute',
-                      top: 48,
-                      left: 10,
-                      right: 10,
-                      backgroundColor: 'rgba(255,255,255,0.92)',
-                      padding: 8,
-                      borderRadius: 8,
-                      borderWidth: 1,
-                      borderColor: 'rgba(0,0,0,0.08)',
-                      alignItems: 'center',
-                      zIndex: 10,
-                    }}
-                  >
-                    <Text style={{ fontSize: 11, color: '#5F6368', textAlign: 'center' }}>
-                      Ngày {activeDay} chưa có hoạt động. Kéo địa điểm từ Giỏ chờ để xếp lịch.
-                    </Text>
-                  </View>
-                )}
               </>
             ) : (
               /* Mobile Native Route & Map Explorer Card: Hiển thị đẹp mắt trên Android APK / iOS */
@@ -2726,6 +2808,7 @@ export default function GoogleCalendarWorkspace({
                     <WebView
                       originWhitelist={['*']}
                       source={{ html: mapIframeHTML }}
+                      onMessage={(event: { nativeEvent: { data: string } }) => handleRouteMapMessage(event.nativeEvent.data)}
                       style={{ flex: 1, backgroundColor: '#F8F9FA' }}
                       javaScriptEnabled={true}
                       domStorageEnabled={true}
@@ -2834,7 +2917,7 @@ export default function GoogleCalendarWorkspace({
           </View>
 
           {/* Khối Địa điểm chờ xếp ở Cột Trái */}
-          <View
+          {!isDetailPage && <View
             testID="cart-dropzone-left"
             // @ts-ignore
             data-cart-dropzone="true"
@@ -3087,17 +3170,18 @@ export default function GoogleCalendarWorkspace({
                 })}
               </ScrollView>
             )}
-          </View>
-        </View>
+          </View>}
+        </View>}
 
         {/* ══════════════════════════════════════════════════════════ */}
         {/* CỘT PHẢI (RIGHT PANEL): LỊCH TRỰC QUAN VIVU + BUDGET     */}
         {/* ══════════════════════════════════════════════════════════ */}
         <View
+          testID="trip-timeline-panel"
           style={{
             flex: isDesktop ? 1.25 : undefined,
             width: isDesktop ? undefined : '100%',
-            display: 'flex',
+            display: showTimeline ? 'flex' : 'none',
             flexDirection: 'column',
             backgroundColor: '#FFFFFF',
           }}
@@ -3132,33 +3216,22 @@ export default function GoogleCalendarWorkspace({
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Clock size={16} color="#1A73E8" />
-                <Text style={{ fontSize: 14, fontWeight: '800', color: '#202124' }}>
+                <Text style={{ fontSize: 14 + textOffset, fontWeight: '800', color: '#202124' }}>
                   {timelineDays.length > 1 ? 'Lịch trình cả chuyến' : `Lịch trình chi tiết · Ngày ${activeDay}`}
                 </Text>
               </View>
 
-              {isUserPro && !readOnly && onOpenManualAdd && (
-                <Pressable
-                  testID="btn-pro-add-activity"
-                  onPress={() => setAddActivityOpen(true)}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 5,
-                    backgroundColor: '#E6F4EA',
-                    borderWidth: 1,
-                    borderColor: '#137333',
-                    paddingHorizontal: 13,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    cursor: 'pointer' as any,
-                  }}
-                >
-                  <Plus size={14} color="#137333" />
-                  <Text style={{ color: '#137333', fontSize: 12, fontWeight: '700' }}>
-                    Thêm hoạt động
-                  </Text>
-                </Pressable>
+              {isDetailPage && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#5F6368', marginRight: 3 }}>Cỡ chữ</Text>
+                  {CALENDAR_TEXT_SIZES.map(({ label }, index) => (
+                    <Pressable key={label} accessibilityRole="button" accessibilityLabel={'Cỡ chữ lịch · ' + label}
+                      accessibilityState={{ selected: calendarTextSize === index }} onPress={() => setCalendarTextSize(index)}
+                      style={{ paddingHorizontal: 8, paddingVertical: 6, borderRadius: 6, backgroundColor: calendarTextSize === index ? '#DCEBFF' : '#F1F3F4' }}>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#0F4C5C' }}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
               )}
 
               {selectedPlaceToPlace && (
@@ -3234,8 +3307,9 @@ export default function GoogleCalendarWorkspace({
             {/* Timeline: trục tung theo phút, thẻ trùng giờ chia cột */}
             {timelineDays.length > 1 && (
               <View style={{ marginHorizontal: 14, paddingLeft: TIMELINE_GUTTER, flexDirection: 'row' }}>
-                {timelineDays.map((day) => (
-                  <Text key={day} numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '800', color: '#0F4C5C' }}>
+                {timelineDays.map((day, index) => (
+                  <Text key={day} numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 11 + textOffset, fontWeight: '800', color: '#0F4C5C', paddingVertical: 6,
+                    backgroundColor: index % 2 ? '#F5F9FB' : '#E8F3F7', borderLeftWidth: 1, borderColor: '#B7CDD5' }}>
                     Ngày {day}
                   </Text>
                 ))}
@@ -3251,41 +3325,40 @@ export default function GoogleCalendarWorkspace({
             >
               <View testID="calendar-grid-container" {...({ dataSet: { timelineDays: timelineDays.join(',') } } as any)}
                 style={{ height: (lastTimelineMinute - firstTimelineMinute) * PIXELS_PER_MINUTE }}>
-                {displayedHours.map((hour) => {
-                  const selected = selectedTargetHour === hour;
-                  return (
-                    <Pressable
-                      key={hour}
-                      testID={'calendar-hour-row-' + hour}
-                      accessibilityRole="button"
-                      accessibilityLabel={'Chọn ' + formatCalendarTime(hour * 60)}
-                      accessibilityState={{ selected }}
-                      disabled={readOnly || !isUserPro || timelineDays.length > 1}
-                      onPress={() => {
-                        if (selectedPlaceToPlace) {
-                          const added = addPlaceToCalendar(selectedPlaceToPlace, hour * 60, true);
-                          if (added) showToast('✓ Đã xếp "' + added.title + '" lúc ' + formatCalendarTime(eventStart(added)) + '!');
-                        } else {
-                          setSelectedTargetHour((previous) => previous === hour ? null : hour);
-                        }
-                      }}
-                      style={{
-                        height: 60 * PIXELS_PER_MINUTE,
-                        flexDirection: 'row',
-                        borderTopWidth: 1,
-                        borderColor: selected ? '#1A73E8' : '#E5E7EB',
-                        backgroundColor: selected ? '#E8F0FE' : 'transparent',
-                      }}
-                    >
-                      <Text style={{ width: TIMELINE_GUTTER, paddingTop: 4, fontSize: 11, color: '#5F6368' }}>
-                        {formatCalendarTime(hour * 60)}
-                      </Text>
-                      <View style={{ flex: 1, borderLeftWidth: 1, borderColor: '#E5E7EB' }}>
-                        <View style={{ top: 30 * PIXELS_PER_MINUTE, borderTopWidth: 1, borderColor: '#F0F1F2' }} />
+                {displayedHours.map(hour => (
+                  <View key={hour} testID={'calendar-hour-row-' + hour}
+                    style={{ height: 60 * PIXELS_PER_MINUTE, flexDirection: 'row', borderTopWidth: 1, borderColor: '#E5E7EB' }}>
+                    <Text style={{ width: TIMELINE_GUTTER, paddingTop: 4, fontSize: 11 + textOffset, color: '#5F6368' }}>
+                      {formatCalendarTime(hour * 60)}
+                    </Text>
+                    {timelineDays.map((day, dayIndex) => (
+                      <View key={day} style={{ flex: 1, borderLeftWidth: 1, borderColor: timelineDays.length > 1 ? '#B7CDD5' : '#E5E7EB',
+                        backgroundColor: dayIndex % 2 ? '#F5F9FB' : '#FFFFFF' }}>
+                        {[0, 30].map(half => {
+                          const minute = hour * 60 + half;
+                          const occupied = occupiedSlots.has(`${day}-${minute}`);
+                          const selected = !isDetailPage && selectedTargetHour === hour;
+                          return (
+                            <Pressable key={half} testID={'calendar-slot-' + day + '-' + minute} accessibilityRole="button"
+                              accessibilityLabel={'Thêm hoạt động · Ngày ' + day + ' · ' + formatCalendarTime(minute)}
+                              disabled={readOnly || !isUserPro || occupied}
+                              onPress={() => {
+                                if (selectedPlaceToPlace) {
+                                  const added = addPlaceToCalendar(selectedPlaceToPlace, minute, true, day);
+                                  if (added) showToast('✓ Đã xếp "' + added.title + '" lúc ' + formatCalendarTime(eventStart(added)) + '!');
+                                } else if (onOpenManualAdd || onBackToCollecting) {
+                                  setAddActivitySlot({ day, minute });
+                                } else {
+                                  setSelectedTargetHour(previous => previous === hour ? null : hour);
+                                }
+                              }}
+                              style={{ flex: 1, borderTopWidth: half > 0 ? 1 : 0, borderColor: '#EDF0F2', backgroundColor: selected ? '#E8F0FE' : 'transparent' }} />
+                          );
+                        })}
                       </View>
-                    </Pressable>
-                  );
-                })}
+                    ))}
+                  </View>
+                ))}
 
                 <View pointerEvents="box-none" style={{ position: 'absolute', left: TIMELINE_GUTTER, top: 0, right: 0, bottom: 0 }}>
                   {timelineTiles.map(({ event, start, end, lane, laneCount, dayIndex }) => {
@@ -3328,8 +3401,8 @@ export default function GoogleCalendarWorkspace({
                           borderWidth: highlighted ? 2 : 0, borderColor: '#1A73E8',
                         }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 18,
-                            paddingRight: canOpenActions ? (showMoveLabel ? 52 : 13) : 0 }}>
-                            <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
+                            paddingRight: canOpenActions ? (showMoveLabel ? 52 + textOffset * 3 : 13) : 0 }}>
+                            <Text numberOfLines={1} style={{ flex: 1, fontSize: 12 + textOffset, fontWeight: '800', color: '#1B2420' }}>
                               {event.title}
                             </Text>
                             {lockName && (
@@ -3338,10 +3411,10 @@ export default function GoogleCalendarWorkspace({
                               </View>
                             )}
                             {Boolean(event.partner_id || event.is_pro_partner || event.is_partner) && laneCount < 3 && height >= 30 && (
-                              <Text style={{ color: '#B45309', fontSize: 9, fontWeight: '700' }}>Pro</Text>
+                              <Text style={{ color: '#B45309', fontSize: 9 + textOffset, fontWeight: '700' }}>Pro</Text>
                             )}
                           </View>
-                          <Text numberOfLines={1} style={{ fontSize: 10, color: colors.text, fontWeight: '600' }}>
+                          <Text numberOfLines={1} style={{ fontSize: 10 + textOffset, color: colors.text, fontWeight: '600' }}>
                             {startTime} – {endTime} · {formatPlaceCost(event.cost)}
                           </Text>
                           {height >= 58 && canEditBudget !== false && (
@@ -3351,7 +3424,7 @@ export default function GoogleCalendarWorkspace({
                               onPress={() => expense?.total ? openEditExpenseLog(expense.logs[0]) : openAddExpenseModal(event.dayNumber, event.id)}
                               style={{ alignSelf: 'flex-start', paddingVertical: 3 }}
                             >
-                              <Text numberOfLines={1} style={{ color: '#1A73E8', fontWeight: '700', fontSize: 10 }}>
+                              <Text numberOfLines={1} style={{ color: '#1A73E8', fontWeight: '700', fontSize: 10 + textOffset }}>
                                 {expense?.total ? 'Đã chi ' + expense.total.toLocaleString('vi-VN') + 'đ' : '+ Ghi tiền'}
                               </Text>
                             </Pressable>
@@ -3369,7 +3442,7 @@ export default function GoogleCalendarWorkspace({
                           >
                             {canMove ? <Clock size={12} color={colors.text} /> : <DollarSign size={12} color={colors.text} />}
                             {showMoveLabel && (
-                              <Text style={{ color: colors.text, fontSize: 10, fontWeight: '800' }}>Đổi giờ</Text>
+                              <Text style={{ color: colors.text, fontSize: 10 + textOffset, fontWeight: '800' }}>Đổi giờ</Text>
                             )}
                           </Pressable>
                         )}
@@ -4701,19 +4774,20 @@ export default function GoogleCalendarWorkspace({
         </View>
       </View>
 
-      {addActivityOpen && (
-        <Modal transparent animationType="fade" onRequestClose={() => setAddActivityOpen(false)}>
+      {addActivitySlot && (
+        <Modal transparent animationType="fade" onRequestClose={() => setAddActivitySlot(null)}>
           <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
             <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 12, width: '100%', maxWidth: 420 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Text style={{ fontSize: 16, fontWeight: '800' }}>Thêm hoạt động</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setAddActivityOpen(false)}><X size={20} /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setAddActivitySlot(null)}><X size={20} /></Pressable>
               </View>
+              <Text style={{ fontSize: 13, color: '#5F6368' }}>Ngày {addActivitySlot.day} · {formatCalendarTime(addActivitySlot.minute)}</Text>
               {[
                 { label: 'Thêm địa điểm từ link Google Maps', action: onOpenManualAdd },
                 { label: 'Thêm địa điểm từ ViVu Map', action: onBackToCollecting },
               ].filter((option) => option.action).map(({ label, action }) => (
-                <Pressable key={label} accessibilityRole="button" onPress={() => { setAddActivityOpen(false); action?.(); }}
+                <Pressable key={label} accessibilityRole="button" onPress={() => { setAddActivitySlot(null); action?.(addActivitySlot); }}
                   style={{ padding: 12, borderRadius: 8, backgroundColor: '#E8F0F2' }}>
                   <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>{label}</Text>
                 </Pressable>

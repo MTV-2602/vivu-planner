@@ -12,7 +12,7 @@ export function usePaymentStatus(enabled = true) {
   const queryClient = useQueryClient();
 
   const query = useQuery<PaymentStatus>({
-    queryKey: PAYMENT_STATUS_QUERY_KEY,
+    queryKey: [...PAYMENT_STATUS_QUERY_KEY, user?.id],
     queryFn: async () => {
       const res = await api.get('/payment/status');
       return res.data;

@@ -16,6 +16,7 @@ import { BRAND_COLORS } from '../constants';
 import {
   normalizePlans,
   describePlan,
+  describeFamilyMemberLimit,
   getPlanBadge,
   getPlanDescription,
   getPlanOriginalPrice,
@@ -860,7 +861,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                       {selectedPlanObj && (
                         <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: '#F1F5F9' }}>
                           <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic' }}>
-                            💡 {selectedPlanObj.is_unlimited ? (statusData?.annualUntil ? 'Gia hạn thêm ' + selectedPlanObj.duration_days + ' ngày và giữ nhóm hiện tại.' : 'Lập chuyến Pro không giới hạn cho chủ nhóm và tối đa 3 thành viên.') : selectedPlanObj.duration_days > 0
+                            💡 {selectedPlanObj.is_unlimited ? (statusData?.annualUntil ? `Gia hạn thêm ${selectedPlanObj.duration_days} ngày. ${describeFamilyMemberLimit(selectedPlanObj.family_member_limit)}.` : `Lập chuyến Pro không giới hạn. ${describeFamilyMemberLimit(selectedPlanObj.family_member_limit)}.`) : selectedPlanObj.duration_days > 0
                               ? `Mua khi còn hạn sẽ cộng dồn lượt và cộng thêm ${selectedPlanObj.duration_days} ngày.`
                               : `Cộng dồn ${selectedPlanObj.quota_total_grant} lượt, không thời hạn.`}
                           </Text>

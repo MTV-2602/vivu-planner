@@ -1,3 +1,4 @@
+import { WEB_THEME } from '../../../lib/webAppearance';
 import { useEffect, useRef, useState } from 'react';
 import {
   View, Text, ScrollView, Pressable, Platform, ActivityIndicator, Image, ImageBackground, useWindowDimensions,
@@ -7,10 +8,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Compass, Plus, LogOut, Calendar, MapPin, Wallet, DollarSign,
   RefreshCw, User, Shield, WifiOff, Crown, Trash2, Sparkles, X,
-  ArrowRight, Zap, CheckCircle, MessageSquare,
+  ArrowRight,
 } from 'lucide-react-native';
 import { useAuth } from '../../../hooks/useAuth';
-import { useChatbot } from '../../../context/ChatbotContext';
 import { api } from '../../../lib/api';
 import { supabase } from '../../../lib/supabase';
 import { getCache, setCache, clearCache } from '../../../lib/cache';
@@ -86,7 +86,7 @@ function getTripStatusInfo(startDateStr: string, endDateStr: string, dbStatus: s
       textClass: 'text-emerald-700',
       webBg: '#E1F5FE',
       webBorder: '#B3E5FC',
-      webColor: '#0c77b0',
+      webColor: WEB_THEME.accent,
     };
   }
 
@@ -104,7 +104,6 @@ export default function Dashboard() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, profile, isAdmin, signOut } = useAuth();
-  const { openChatbot } = useChatbot();
   const userEmail = user?.email || '';
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
@@ -252,7 +251,7 @@ export default function Dashboard() {
   if (isAdmin) {
     return (
       <View className="flex-1 bg-brand-bg items-center justify-center p-6 gap-4">
-        <ActivityIndicator size="large" color={BRAND_COLORS.primary} />
+        <ActivityIndicator size="large" color={WEB_THEME.primary} />
         <Text className="text-base font-bold text-brand-text">Tài khoản Quản trị viên (Admin)</Text>
         <Text className="text-xs text-brand-textSoft text-center max-w-sm">
           Quản trị viên chuyên tâm quản lý hệ thống và không tạo chuyến đi cá nhân. Đang chuyển hướng về Bảng Quản Trị...
@@ -290,14 +289,13 @@ export default function Dashboard() {
       )}
       <ScrollView ref={dashboardScroll}
         className="flex-1"
-        style={{ backgroundColor: '#F8F9FA' }}
+        style={{ backgroundColor: WEB_THEME.page }}
         contentContainerStyle={{ flexGrow: 1 }}
       >
       {/* Navbar */}
       <View
-        className="px-3 py-2.5 sm:px-6 sm:py-4 shadow-sm"
+        className="bg-brand-primary px-3 py-2.5 sm:px-6 sm:py-4 shadow-sm"
         style={{
-          backgroundColor: '#0f4c5c',
           borderBottomWidth: 1,
           borderBottomColor: 'rgba(255,255,255,0.08)',
           paddingTop: isMobile ? Math.max(insets.top, 12) : undefined,
@@ -429,8 +427,8 @@ export default function Dashboard() {
                     backgroundColor: 'rgba(217, 119, 6, 0.1)',
                   }}
                 >
-                  <Shield size={10} color={BRAND_COLORS.accent} />
-                  <Text style={{ color: BRAND_COLORS.accent, fontSize: 9.5, fontWeight: '700' }}>Admin</Text>
+                  <Shield size={10} color={WEB_THEME.accent} />
+                  <Text style={{ color: WEB_THEME.accent, fontSize: 9.5, fontWeight: '700' }}>Admin</Text>
                 </Pressable>
               )}
 
@@ -555,7 +553,7 @@ export default function Dashboard() {
                   onPress={() => router.push(APP_ROUTES.ADMIN as any)}
                   className="flex-row items-center gap-1 px-3 py-2 rounded-lg bg-brand-accent/10"
                 >
-                  <Shield size={14} color={BRAND_COLORS.accent} />
+                  <Shield size={14} color={WEB_THEME.accent} />
                   <Text className="text-brand-accent text-xs font-bold">Quản trị</Text>
                 </Pressable>
               )}
@@ -609,7 +607,7 @@ export default function Dashboard() {
           <View className="gap-1">
             <Text
               className="font-display font-extrabold text-2xl sm:text-3xl"
-              style={{ color: '#0f4c5c' }}
+              style={{ color: WEB_THEME.primary }}
             >
               Hành Trình Của Bạn
             </Text>
@@ -630,21 +628,20 @@ export default function Dashboard() {
               onPress={() => setShowJoinModal(true)}
               className="flex-row items-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl border"
               style={{
-                backgroundColor: '#FFFFFF',
-                borderColor: '#0f4c5c',
+                backgroundColor: WEB_THEME.card,
+                borderColor: WEB_THEME.primary,
                 borderWidth: 1.5,
                 boxShadow: '0 2px 8px rgba(15, 76, 92, 0.08)' as any,
                 cursor: 'pointer' as any,
               }}
             >
-              <Text style={{ color: '#0f4c5c', fontWeight: '700', fontSize: 13 }}>🔗 Nhập mã tham gia</Text>
+              <Text style={{ color: WEB_THEME.primary, fontWeight: '700', fontSize: 13 }}>🔗 Nhập mã tham gia</Text>
             </Pressable>
 
             <Pressable
               onPress={showCityMenu}
-              className="flex-row items-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl"
+              className="bg-brand-accent flex-row items-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl"
               style={{
-                backgroundColor: '#0c77b0',
                 boxShadow: '0 4px 14px rgba(12, 119, 176, 0.25)' as any,
                 cursor: 'pointer' as any,
               }}
@@ -679,137 +676,7 @@ export default function Dashboard() {
               <Text className="text-white text-xs font-bold">Thử lại</Text>
             </Pressable>
           </View>
-        ) : !trips || trips.length === 0 ? (
-          <Reveal>
-            <View
-              className={`rounded-3xl p-8 md:p-12 items-center text-center gap-6 ${
-                Platform.OS === 'web'
-                  ? 'bg-white border border-[#E5EAE7] shadow-sm'
-                  : 'bg-brand-bgAlt border border-brand-line/60 shadow-sm'
-              }`}
-              style={
-                Platform.OS === 'web'
-                  ? ({ boxShadow: '0 4px 20px rgba(15, 76, 92, 0.05)' } as any)
-                  : undefined
-              }
-            >
-              {/* Compass AI Icon */}
-              <View
-                className="w-16 h-16 rounded-3xl items-center justify-center border shadow-sm"
-                style={{
-                  backgroundColor: 'rgba(15, 76, 92, 0.08)',
-                  borderColor: 'rgba(15, 76, 92, 0.2)',
-                }}
-              >
-                <Compass size={32} color="#0f4c5c" />
-              </View>
-
-              <View className="items-center gap-2 max-w-xl">
-                <View
-                  className="flex-row items-center gap-1.5 px-3 py-1 rounded-full border"
-                  style={{
-                    backgroundColor: 'rgba(15, 76, 92, 0.08)',
-                    borderColor: 'rgba(15, 76, 92, 0.2)',
-                  }}
-                >
-                  <Sparkles size={12} color="#0f4c5c" />
-                  <Text
-                    className="font-bold text-[11px] uppercase tracking-wider"
-                    style={{ color: '#0f4c5c' }}
-                  >
-                    Trợ Lý Du Lịch AI Thông Minh
-                  </Text>
-                </View>
-
-                <Text
-                  className="font-display font-black text-2xl md:text-3xl text-center"
-                  style={{ color: '#0f4c5c' }}
-                >
-                  Bắt Đầu Hành Trình Của Bạn
-                </Text>
-
-                <Text
-                  className="text-xs md:text-sm text-center leading-relaxed"
-                  style={{ color: '#5A6E65' }}
-                >
-                  Bạn chưa có chuyến đi nào được lưu. Hãy lên kế hoạch chuyến đi mới theo sở thích cá nhân, hoặc trò chuyện với ViVu AI để tìm ý tưởng trước khi chọn điểm trên Live Map!
-                </Text>
-              </View>
-
-              {/* Dual Action Buttons: Tạo chuyến đi mới & Trò chuyện cùng Chatbot AI */}
-              <View className="flex-row flex-wrap items-center justify-center gap-3.5 w-full max-w-md">
-                {/* Button 1: Tạo chuyến đi mới */}
-                <Pressable
-                  testID="create-new-trip-btn"
-                  onPress={showCityMenu}
-                  className="flex-1 flex-row items-center justify-center gap-2 px-6 py-3.5 rounded-2xl shadow-md"
-                  style={{
-                    minWidth: 200,
-                    cursor: 'pointer' as any,
-                    backgroundColor: '#0c77b0',
-                  }}
-                >
-                  <Plus size={18} color="white" />
-                  <Text className="text-white font-bold text-sm">Lên Kế Hoạch Ngay</Text>
-                </Pressable>
-
-                {/* Button 2: Mở Chatbot Trợ Lý AI */}
-                <Pressable
-                  testID="open-ai-chat-btn"
-                  onPress={openChatbot}
-                  className="flex-1 flex-row items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white shadow-sm"
-                  style={{
-                    minWidth: 200,
-                    cursor: 'pointer' as any,
-                    borderWidth: 1,
-                    borderColor: '#0c77b0',
-                  }}
-                >
-                  <MessageSquare size={17} color="#0c77b0" />
-                  <Text
-                    className="font-extrabold text-sm"
-                    style={{ color: '#0c77b0' }}
-                  >
-                    Chat Với ViVu AI
-                  </Text>
-                </Pressable>
-              </View>
-
-              {/* 3 Core Value Pillars */}
-              <View className="flex-row flex-wrap gap-4 pt-6 border-t border-brand-line/40 w-full max-w-2xl justify-around">
-                <View className="flex-row items-center gap-2.5">
-                  <View className="w-8 h-8 rounded-xl bg-brand-primary/10 items-center justify-center">
-                    <Zap size={16} color={BRAND_COLORS.primary} />
-                  </View>
-                  <View>
-                    <Text className="text-xs font-bold text-brand-text">Lịch trình cá nhân hóa</Text>
-                    <Text className="text-[10px] text-brand-textSoft">Theo sở thích & thời tiết thực</Text>
-                  </View>
-                </View>
-
-                <View className="flex-row items-center gap-2.5">
-                  <View className="w-8 h-8 rounded-xl bg-amber-500/10 items-center justify-center">
-                    <MapPin size={16} color="#D97706" />
-                  </View>
-                  <View>
-                    <Text className="text-xs font-bold text-brand-text">Bản đồ tối ưu lộ trình</Text>
-                    <Text className="text-[10px] text-brand-textSoft">Địa điểm xác thực thực tế</Text>
-                  </View>
-                </View>
-
-                <View className="flex-row items-center gap-2.5">
-                  <View className="w-8 h-8 rounded-xl bg-emerald-500/10 items-center justify-center">
-                    <CheckCircle size={16} color="#059669" />
-                  </View>
-                  <View>
-                    <Text className="text-xs font-bold text-brand-text">Kiểm soát ngân sách</Text>
-                    <Text className="text-[10px] text-brand-textSoft">Rõ ràng từng bữa ăn, lưu trú</Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-          </Reveal>
-        ) : (
+        ) : trips && trips.length > 0 ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: isMobile ? 10 : 16, justifyContent: isMobile ? 'space-between' : 'flex-start' }}>
             {trips?.map((trip, idx) => {
               const isAiPro = Boolean(trip.preferences?.is_ai_pro || (trip as any).is_ai_pro || trip.preferences?.ai_tier === 'pro');
@@ -824,7 +691,7 @@ export default function Dashboard() {
                     minHeight: isMobile ? 180 : undefined,
                     borderRadius: 18,
                     cursor: 'pointer' as any,
-                    backgroundColor: '#FFFFFF',
+                    backgroundColor: WEB_THEME.card,
                     borderWidth: 1,
                     borderColor: isAiPro ? '#F59E0B' : 'rgba(15, 76, 92, 0.08)',
                     boxShadow: isAiPro ? ('0 4px 20px rgba(245, 158, 11, 0.15)' as any) : ('0 4px 16px rgba(15, 76, 92, 0.05)' as any),
@@ -841,10 +708,10 @@ export default function Dashboard() {
                                 className="flex-row items-center gap-1 px-2 py-0.5 rounded-full"
                                 style={{ backgroundColor: 'rgba(15, 76, 92, 0.08)' }}
                               >
-                                <MapPin size={10} color="#0f4c5c" />
+                                <MapPin size={10} color={WEB_THEME.primary} />
                                 <Text
                                   className="font-bold text-[9px] uppercase tracking-wider"
-                                  style={{ color: '#0f4c5c' }}
+                                  style={{ color: WEB_THEME.primary }}
                                   numberOfLines={1}
                                 >
                                   {trip.destination_city}
@@ -891,7 +758,7 @@ export default function Dashboard() {
                             })()}
                             {trip.is_shared && (
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 999, backgroundColor: '#E0F2FE', borderWidth: 1, borderColor: '#BAE6FD' }}>
-                                <Text style={{ fontSize: 8.5, fontWeight: '700', color: '#0f4c5c' }}>👥 {trip.member_count ? `${trip.member_count}` : 'Nhóm'}</Text>
+                                <Text style={{ fontSize: 8.5, fontWeight: '700', color: WEB_THEME.primary }}>👥 {trip.member_count ? `${trip.member_count}` : 'Nhóm'}</Text>
                               </View>
                             )}
                           </View>
@@ -903,10 +770,10 @@ export default function Dashboard() {
                               className="flex-row items-center gap-1 px-2.5 py-1 rounded-full"
                               style={{ backgroundColor: 'rgba(15, 76, 92, 0.08)' }}
                             >
-                              <MapPin size={12} color="#0f4c5c" />
+                              <MapPin size={12} color={WEB_THEME.primary} />
                               <Text
                                 className="font-bold text-[10px] uppercase tracking-wider"
-                                style={{ color: '#0f4c5c' }}
+                                style={{ color: WEB_THEME.primary }}
                                 numberOfLines={1}
                               >
                                 {trip.destination_city}
@@ -920,7 +787,7 @@ export default function Dashboard() {
                             )}
                             {trip.is_shared && (
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999, backgroundColor: '#E0F2FE', borderWidth: 1, borderColor: '#BAE6FD' }}>
-                                <Text style={{ fontSize: 9, fontWeight: '700', color: '#0f4c5c' }}>👥 {trip.member_count ? `${trip.member_count}` : 'Nhóm'}</Text>
+                                <Text style={{ fontSize: 9, fontWeight: '700', color: WEB_THEME.primary }}>👥 {trip.member_count ? `${trip.member_count}` : 'Nhóm'}</Text>
                               </View>
                             )}
                           </View>
@@ -961,7 +828,7 @@ export default function Dashboard() {
                             fontSize: isMobile ? 14 : 18,
                             fontWeight: '700',
                             fontFamily: 'Lora_700Bold',
-                            color: '#0f4c5c',
+                            color: WEB_THEME.primary,
                             lineHeight: isMobile ? 19 : 24
                           }}
                           numberOfLines={2}
@@ -979,23 +846,23 @@ export default function Dashboard() {
 
                     <View style={{ gap: isMobile ? 5 : 8, paddingTop: isMobile ? 8 : 12, borderTopWidth: 1, borderTopColor: 'rgba(15, 76, 92, 0.08)' }}>
                       <View className="flex-row items-center gap-1.5">
-                        <Calendar size={isMobile ? 12 : 14} color="#0f4c5c" />
+                        <Calendar size={isMobile ? 12 : 14} color={WEB_THEME.primary} />
                         <Text style={{ fontSize: isMobile ? 10.5 : 12, color: '#64748B' }} numberOfLines={1}>
                           {formatDate(trip.start_date)} - {formatDate(trip.end_date)}
                         </Text>
                       </View>
                       <View className="flex-row items-center gap-1.5">
-                        <Wallet size={isMobile ? 12 : 14} color="#0f4c5c" />
+                        <Wallet size={isMobile ? 12 : 14} color={WEB_THEME.primary} />
                         <Text style={{ fontSize: isMobile ? 10.5 : 12, color: '#64748B' }} numberOfLines={1}>
-                          <Text style={{ fontWeight: '700', color: '#0f4c5c' }}>
+                          <Text style={{ fontWeight: '700', color: WEB_THEME.primary }}>
                             {formatCurrency(trip.budget_total)}
                           </Text>
                         </Text>
                       </View>
                       <View className="flex-row items-center gap-1.5">
-                        <DollarSign size={isMobile ? 12 : 14} color="#0f4c5c" />
+                        <DollarSign size={isMobile ? 12 : 14} color={WEB_THEME.primary} />
                         <Text style={{ fontSize: isMobile ? 10.5 : 12, color: '#64748B' }} numberOfLines={1}>
-                          <Text style={{ fontWeight: '700', color: '#0f4c5c' }}>
+                          <Text style={{ fontWeight: '700', color: WEB_THEME.primary }}>
                             {trip.traveler_count} khách
                           </Text>{' '}
                           ({trip.traveler_type})
@@ -1008,7 +875,7 @@ export default function Dashboard() {
               );
             })}
           </View>
-        )}
+        ) : null}
         <View testID="dashboard-city-menu" onLayout={(event) => { cityMenuY.current = event.nativeEvent.layout.y; }} className="gap-4 mt-6">
           <Text className="font-display text-xl font-extrabold text-brand-primary">Chọn tỉnh thành để tạo chuyến mới</Text>
           <View className="flex-row flex-wrap gap-3">
@@ -1023,7 +890,7 @@ export default function Dashboard() {
                 <Pressable key={name} accessibilityRole="button" accessibilityLabel={name}
                   onPress={() => router.push({ pathname: APP_ROUTES.NEW_TRIP, params: { city: destination } } as any)}
                   style={{ flexBasis: isMobile ? '46%' : '23%', flexGrow: 1, maxWidth: isMobile ? '49%' : '25%',
-                    borderRadius: 12, overflow: 'hidden', backgroundColor: BRAND_COLORS.primary }}>
+                    borderRadius: 12, overflow: 'hidden', backgroundColor: WEB_THEME.primary }}>
                   <ImageBackground source={image} resizeMode="cover" style={{ height: 104, justifyContent: 'flex-end' }}>
                     <View style={{ backgroundColor: 'rgba(14,35,37,0.70)', padding: 8 }}>
                       <Text numberOfLines={2} className="text-white text-sm font-extrabold">{name}</Text>

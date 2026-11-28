@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { requireAuth } from '../../middleware/requireAuth';
 import { supabaseAdmin } from '../../config/supabase';
 import { checkContentViolation, getUserPenaltyStatus } from './moderation.service';
+import { getActiveFamilyProUserIds } from '../payment/annualPro';
 
 const router = Router();
 
@@ -55,6 +56,31 @@ export interface PostDetails {
   reports?: PostReportItem[];
 }
 
+function formatPostAuthor(userId: string, profile?: any) {
+  return {
+    id: profile?.id || userId,
+    full_name: profile?.full_name || 'Người dùng ViVu',
+    avatar_url: profile?.avatar_url || null,
+    is_premium: !!profile?.is_premium,
+  };
+}
+
+async function loadPostAuthors(userIds: string[]) {
+  const authors = new Map<string, ReturnType<typeof formatPostAuthor>>();
+  if (userIds.length === 0) return authors;
+
+  const [{ data: profiles }, familyProIds] = await Promise.all([
+    supabaseAdmin.from('profiles').select('id, full_name, avatar_url, is_premium').in('id', userIds),
+    getActiveFamilyProUserIds(userIds),
+  ]);
+  const profilesById = new Map((profiles ?? []).map(profile => [profile.id, profile]));
+  for (const id of userIds) {
+    const author = formatPostAuthor(id, profilesById.get(id));
+    authors.set(id, { ...author, is_premium: author.is_premium || familyProIds.has(id) });
+  }
+  return authors;
+}
+
 export function formatPostRow(row: any, profile?: any, currentUserId?: string) {
   let details: PostDetails = {
     place_name: 'Địa điểm',
@@ -90,12 +116,7 @@ export function formatPostRow(row: any, profile?: any, currentUserId?: string) {
   return {
     id: row.id,
     user_id: row.user_id,
-    author: {
-      id: profile?.id || row.user_id,
-      full_name: profile?.full_name || 'Người dùng ViVu',
-      avatar_url: profile?.avatar_url || null,
-      is_premium: !!profile?.is_premium,
-    },
+    author: formatPostAuthor(row.user_id, profile),
     trip_id: row.trip_id || details.trip_id || null,
     place_name: details.place_name || 'Địa điểm không tên',
     province: details.province || '',
@@ -155,23 +176,8 @@ router.get('/', async (req: any, res: Response) => {
       return res.json({ success: true, posts: [], total: 0, page: pageNum, limit: limitNum });
     }
 
-    // Lấy profile tác giả tương ứng
-    const userIds = Array.from(new Set(rows.map((r: any) => r.user_id).filter(Boolean)));
-    const profileMap: Record<string, any> = {};
-
-    if (userIds.length > 0) {
-      const { data: profiles } = await supabaseAdmin
-        .from('profiles')
-        .select('id, full_name, avatar_url, is_premium')
-        .in('id', userIds);
-
-      (profiles || []).forEach((p: any) => {
-        profileMap[p.id] = p;
-      });
-    }
-
     // Format và lọc theo tiêu chí
-    let formatted = rows.map((r: any) => formatPostRow(r, profileMap[r.user_id], req.user?.id));
+    let formatted = rows.map((r: any) => formatPostRow(r, undefined, req.user?.id));
 
     // Chỉ hiển thị bài viết hợp lệ lên bảng tin cộng đồng (ẩn bài bị từ chối)
     formatted = formatted.filter((p: any) => p.status !== 'rejected');
@@ -213,10 +219,12 @@ router.get('/', async (req: any, res: Response) => {
     const total = formatted.length;
     const startIndex = (pageNum - 1) * limitNum;
     const paginatedPosts = formatted.slice(startIndex, startIndex + limitNum);
+    const authorIds = [...new Set<string>(paginatedPosts.map(post => post.user_id).filter(Boolean))];
+    const authors = await loadPostAuthors(authorIds);
 
     return res.json({
       success: true,
-      posts: paginatedPosts,
+      posts: paginatedPosts.map(post => ({ ...post, author: authors.get(post.user_id) ?? post.author })),
       total,
       page: pageNum,
       limit: limitNum,
@@ -243,13 +251,8 @@ router.get('/my-posts', requireAuth, async (req: any, res: Response) => {
       return res.status(500).json({ error: 'Lỗi lấy bài viết của bạn', details: error.message });
     }
 
-    const { data: myProfile } = await supabaseAdmin
-      .from('profiles')
-      .select('id, full_name, avatar_url, is_premium')
-      .eq('id', userId)
-      .maybeSingle();
-
-    const formatted = (rows || []).map((r: any) => formatPostRow(r, myProfile));
+    const authors = await loadPostAuthors(rows?.length ? [userId] : []);
+    const formatted = (rows || []).map((r: any) => formatPostRow(r, authors.get(userId)));
     return res.json({ success: true, posts: formatted, count: formatted.length });
   } catch (err: any) {
     return res.status(500).json({ error: 'Lỗi server', details: err.message });
@@ -271,13 +274,8 @@ router.get('/:id', async (req: any, res: Response) => {
       return res.status(404).json({ error: 'Không tìm thấy bài viết' });
     }
 
-    const { data: profile } = await supabaseAdmin
-      .from('profiles')
-      .select('id, full_name, avatar_url, is_premium')
-      .eq('id', row.user_id)
-      .maybeSingle();
-
-    return res.json({ success: true, post: formatPostRow(row, profile, req.user?.id) });
+    const authors = await loadPostAuthors(row.user_id ? [row.user_id] : []);
+    return res.json({ success: true, post: formatPostRow(row, authors.get(row.user_id), req.user?.id) });
   } catch (err: any) {
     return res.status(500).json({ error: 'Lỗi máy chủ', details: err.message });
   }
@@ -452,16 +450,11 @@ router.post('/', requireAuth, async (req: any, res: Response) => {
       return res.status(500).json({ error: 'Lỗi lưu bài viết vào cơ sở dữ liệu', details: insertError.message });
     }
 
-    const { data: profile } = await supabaseAdmin
-      .from('profiles')
-      .select('id, full_name, avatar_url, is_premium')
-      .eq('id', userId)
-      .maybeSingle();
-
+    const authors = await loadPostAuthors([userId]);
     return res.status(201).json({
       success: true,
       message: 'Đăng bài đánh giá thành công!',
-      post: formatPostRow(createdRow, profile),
+      post: formatPostRow(createdRow, authors.get(userId)),
     });
   } catch (err: any) {
     console.error('[CreatePost] Fatal error:', err);

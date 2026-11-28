@@ -3,7 +3,9 @@ import { View, Text, ScrollView, Pressable, Image, RefreshControl, Platform, Tex
 import notify from '../../lib/notify';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../hooks/useAuth';
+import { usePaymentStatus } from '../../hooks/usePaymentStatus';
 import { api } from '../../lib/api';
+import { DEFAULT_WEB_COLOR, readWebColor, readWebDisplaySize, saveWebColor, saveWebDisplaySize, WEB_DISPLAY_SIZES, WEB_THEME, WebDisplaySize } from '../../lib/webAppearance';
 import { User, MapPin, Calendar, Heart, ArrowLeft, LogOut, Sparkles, ChevronRight, ChevronLeft, Star, Trash2, Plus, Tag, X, ExternalLink, ThumbsUp, MessageSquare, Camera, Edit3, KeyRound, Lock } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PageSkeleton from '../../components/loading/PageSkeleton';
@@ -42,6 +44,20 @@ export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { session, user, profile, signOut, refreshProfile } = useAuth();
+  const { paymentStatus, isPending: isPaymentPending, isError: isPaymentError } = usePaymentStatus();
+  const [webDisplaySize, setWebDisplaySize] = useState<WebDisplaySize>(100);
+  const [webColor, setWebColor] = useState(DEFAULT_WEB_COLOR);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    setWebDisplaySize(readWebDisplaySize(user?.id));
+    setWebColor(readWebColor(user?.id));
+  }, [user?.id]);
+
+  const membershipLabel = paymentStatus?.annualUntil ? '👑 Thành viên Pro Gia Đình'
+    : (paymentStatus?.isPremium || (!paymentStatus && profile?.is_premium)) ? '⭐ Thành viên Premium'
+    : isPaymentPending ? 'Đang kiểm tra gói'
+    : isPaymentError ? 'Chưa xác định gói'
+    : '🌱 Thành viên Miễn phí';
   const [trips, setTrips] = useState<TripItem[]>([]);
   const [loadingTrips, setLoadingTrips] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -160,7 +176,7 @@ export default function ProfileScreen() {
   ];
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#FBF5EA' }}>
+    <View style={{ flex: 1, backgroundColor: WEB_THEME.background }}>
       {/* Header Bar */}
       <View
         style={{
@@ -170,7 +186,7 @@ export default function ProfileScreen() {
           paddingHorizontal: 20,
           paddingTop: Math.max(isWeb ? 20 : 48, insets.top + 10),
           paddingBottom: 16,
-          backgroundColor: '#FFFFFF',
+          backgroundColor: WEB_THEME.card,
           borderBottomWidth: 1,
           borderBottomColor: 'rgba(27,36,32,0.08)',
         }}
@@ -218,12 +234,12 @@ export default function ProfileScreen() {
 
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 24, paddingBottom: 100, maxWidth: 800, alignSelf: 'center', width: '100%' }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0f4c5c']} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[WEB_THEME.primary]} />}
       >
         {/* Profile Card */}
         <View
           style={{
-            backgroundColor: '#FFFFFF',
+            backgroundColor: WEB_THEME.card,
             borderRadius: 20,
             padding: 24,
             alignItems: 'center',
@@ -241,7 +257,7 @@ export default function ProfileScreen() {
             {profile?.avatar_url ? (
               <Image
                 source={{ uri: profile.avatar_url }}
-                style={{ width: 88, height: 88, borderRadius: 44, borderWidth: 3, borderColor: '#0f4c5c' }}
+                style={{ width: 88, height: 88, borderRadius: 44, borderWidth: 3, borderColor: WEB_THEME.primary }}
               />
             ) : (
               <View
@@ -253,10 +269,10 @@ export default function ProfileScreen() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   borderWidth: 2,
-                  borderColor: '#0f4c5c',
+                  borderColor: WEB_THEME.primary,
                 }}
               >
-                <User size={40} color="#0f4c5c" />
+                <User size={40} color={WEB_THEME.primary} />
               </View>
             )}
 
@@ -270,7 +286,7 @@ export default function ProfileScreen() {
                 width: 28,
                 height: 28,
                 borderRadius: 14,
-                backgroundColor: '#0f4c5c',
+                backgroundColor: WEB_THEME.primary,
                 alignItems: 'center',
                 justifyContent: 'center',
                 borderWidth: 2,
@@ -292,8 +308,8 @@ export default function ProfileScreen() {
 
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
             <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: 'rgba(15, 76, 92,0.1)' }}>
-              <Text style={{ fontFamily: 'BeVietnamPro_600SemiBold', fontSize: 12, color: '#0f4c5c' }}>
-                {profile?.is_premium ? '⭐ Thành viên Premium' : '🌱 Thành viên Miễn phí'}
+              <Text style={{ fontFamily: 'BeVietnamPro_600SemiBold', fontSize: 12, color: WEB_THEME.primary }}>
+                {membershipLabel}
               </Text>
             </View>
           </View>
@@ -326,7 +342,7 @@ export default function ProfileScreen() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 6,
-                  backgroundColor: '#0f4c5c',
+                  backgroundColor: WEB_THEME.primary,
                   paddingVertical: 10,
                   paddingHorizontal: 14,
                   borderRadius: 12,
@@ -355,7 +371,7 @@ export default function ProfileScreen() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 6,
-                  backgroundColor: '#FFFFFF',
+                  backgroundColor: WEB_THEME.card,
                   borderWidth: 1.5,
                   borderColor: '#CBD5E1',
                   paddingVertical: 10,
@@ -372,10 +388,39 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {Platform.OS === 'web' && user?.id && (
+          <View className="mb-6 gap-4 rounded-2xl border border-brand-line p-5" style={{ backgroundColor: WEB_THEME.card }}>
+            <Text className="font-display text-base font-bold text-brand-primary">Giao diện web</Text>
+            <View className="flex-row flex-wrap items-center justify-between gap-3">
+              <Text className="text-sm font-semibold text-brand-text">Cỡ hiển thị web</Text>
+              <View className="flex-row gap-2">
+                {WEB_DISPLAY_SIZES.map(size => (
+                  <Pressable key={size} accessibilityRole="button" accessibilityState={{ selected: webDisplaySize === size }}
+                    onPress={() => { saveWebDisplaySize(user.id, size); setWebDisplaySize(size); }}
+                    className={'rounded-lg px-3 py-2 ' + (webDisplaySize === size ? 'bg-brand-primary' : 'bg-slate-100')}>
+                    <Text className={'text-xs font-bold ' + (webDisplaySize === size ? 'text-white' : 'text-brand-primary')}>{size}%</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+            <View className="flex-row flex-wrap items-center justify-between gap-3">
+              <Text className="text-sm font-semibold text-brand-text">Màu chủ đạo</Text>
+              <View className="flex-row items-center gap-3">
+                <input aria-label="Màu chủ đạo" type="color" value={webColor}
+                  onChange={event => { saveWebColor(user.id, event.target.value); setWebColor(event.target.value); }}
+                  style={{ width: 44, height: 32, border: '1px solid #CBD5E1', background: '#FFFFFF', borderRadius: 6, cursor: 'pointer' }} />
+                <Pressable accessibilityRole="button" onPress={() => { saveWebColor(user.id, DEFAULT_WEB_COLOR); setWebColor(DEFAULT_WEB_COLOR); }}>
+                  <Text className="text-xs font-bold text-brand-primary">Màu mặc định</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* Preferences Section */}
         <View
           style={{
-            backgroundColor: '#FFFFFF',
+            backgroundColor: WEB_THEME.card,
             borderRadius: 20,
             padding: 20,
             borderWidth: 1,
@@ -386,7 +431,7 @@ export default function ProfileScreen() {
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Heart size={18} color="#0c77b0" />
+              <Heart size={18} color={WEB_THEME.accent} />
               <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                 Sở Thích Du Lịch ({userPrefs.length})
               </Text>
@@ -399,7 +444,7 @@ export default function ProfileScreen() {
                 paddingHorizontal: 14,
                 paddingVertical: 7,
                 borderRadius: 100,
-                backgroundColor: '#0f4c5c',
+                backgroundColor: WEB_THEME.primary,
                 opacity: pressed || savingPrefs ? 0.8 : 1,
               }]}
             >
@@ -433,9 +478,9 @@ export default function ProfileScreen() {
                       paddingHorizontal: 14,
                       paddingVertical: 8,
                       borderRadius: 20,
-                      backgroundColor: isSelected ? '#0f4c5c' : '#F1F5F9',
+                      backgroundColor: isSelected ? WEB_THEME.primary : '#F1F5F9',
                       borderWidth: 1.5,
-                      borderColor: isSelected ? '#0f4c5c' : '#E2E8F0',
+                      borderColor: isSelected ? WEB_THEME.primary : '#E2E8F0',
                     }}
                   >
                     <Text
@@ -472,7 +517,7 @@ export default function ProfileScreen() {
                       paddingHorizontal: 14,
                       paddingVertical: 8,
                       borderRadius: 20,
-                      backgroundColor: '#0c77b0',
+                      backgroundColor: WEB_THEME.accent,
                       borderWidth: 1.5,
                       borderColor: '#EA580C',
                     }}
@@ -511,7 +556,7 @@ export default function ProfileScreen() {
                 paddingHorizontal: 14,
                 paddingVertical: 7,
                 borderRadius: 10,
-                backgroundColor: '#0c77b0',
+                backgroundColor: WEB_THEME.accent,
                 alignItems: 'center',
                 justifyContent: 'center',
                 opacity: pressed || !customPrefInput.trim() ? 0.7 : 1,
@@ -533,9 +578,9 @@ export default function ProfileScreen() {
               flex: 1,
               paddingVertical: 12,
               borderRadius: 14,
-              backgroundColor: activeTab === 'trips' ? '#0f4c5c' : '#FFFFFF',
+              backgroundColor: activeTab === 'trips' ? WEB_THEME.primary : '#FFFFFF',
               borderWidth: 1,
-              borderColor: activeTab === 'trips' ? '#0f4c5c' : 'rgba(27,36,32,0.1)',
+              borderColor: activeTab === 'trips' ? WEB_THEME.primary : 'rgba(27,36,32,0.1)',
               alignItems: 'center',
               cursor: 'pointer' as any,
             }}
@@ -558,9 +603,9 @@ export default function ProfileScreen() {
               flex: 1,
               paddingVertical: 12,
               borderRadius: 14,
-              backgroundColor: activeTab === 'posts' ? '#0f4c5c' : '#FFFFFF',
+              backgroundColor: activeTab === 'posts' ? WEB_THEME.primary : '#FFFFFF',
               borderWidth: 1,
-              borderColor: activeTab === 'posts' ? '#0f4c5c' : 'rgba(27,36,32,0.1)',
+              borderColor: activeTab === 'posts' ? WEB_THEME.primary : 'rgba(27,36,32,0.1)',
               alignItems: 'center',
               cursor: 'pointer' as any,
             }}
@@ -582,7 +627,7 @@ export default function ProfileScreen() {
           <View style={{ marginBottom: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <MapPin size={18} color="#0f4c5c" />
+                <MapPin size={18} color={WEB_THEME.primary} />
                 <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                   Danh Sách Chuyến Đi ({trips.length})
                 </Text>
@@ -592,7 +637,7 @@ export default function ProfileScreen() {
                 onPress={() => router.push('/chuyen-di/moi' as any)}
                 style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: '#0f4c5c' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: WEB_THEME.primary }}>
                   <Sparkles size={13} color="#FFFFFF" />
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 12, color: '#FFFFFF' }}>Tạo Mới</Text>
                 </View>
@@ -604,7 +649,7 @@ export default function ProfileScreen() {
             ) : trips.length === 0 ? (
               <View
                 style={{
-                  backgroundColor: '#FFFFFF',
+                  backgroundColor: WEB_THEME.card,
                   borderRadius: 16,
                   padding: 24,
                   alignItems: 'center',
@@ -617,7 +662,7 @@ export default function ProfileScreen() {
                 </Text>
                 <Pressable
                   onPress={() => router.push('/chuyen-di/moi' as any)}
-                  style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 100, backgroundColor: '#0f4c5c' }}
+                  style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 100, backgroundColor: WEB_THEME.primary }}
                 >
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 13, color: '#FFFFFF' }}>Tạo chuyến đi đầu tiên</Text>
                 </Pressable>
@@ -629,7 +674,7 @@ export default function ProfileScreen() {
                     key={trip.id}
                     onPress={() => router.push(`/chuyen-di/${trip.id}` as any)}
                     style={({ pressed }) => [{
-                      backgroundColor: '#FFFFFF',
+                      backgroundColor: WEB_THEME.card,
                       borderRadius: 16,
                       padding: 16,
                       borderWidth: 1,
@@ -673,7 +718,7 @@ export default function ProfileScreen() {
           <View style={{ marginBottom: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Star size={18} color="#0c77b0" fill="#0c77b0" />
+                <Star size={18} color={WEB_THEME.accent} fill={WEB_THEME.accent} />
                 <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                   Bài Đánh Giá Của Bạn ({myPosts.length})
                 </Text>
@@ -684,7 +729,7 @@ export default function ProfileScreen() {
                 onPress={() => setShowCreatePostModal(true)}
                 style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: '#0f4c5c' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: WEB_THEME.primary }}>
                   <Plus size={13} color="#FFFFFF" />
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 12, color: '#FFFFFF' }}>Đăng Bài Mới</Text>
                 </View>
@@ -696,7 +741,7 @@ export default function ProfileScreen() {
             ) : myPosts.length === 0 ? (
               <View
                 style={{
-                  backgroundColor: '#FFFFFF',
+                  backgroundColor: WEB_THEME.card,
                   borderRadius: 16,
                   padding: 28,
                   alignItems: 'center',
@@ -714,7 +759,7 @@ export default function ProfileScreen() {
                 </Text>
                 <Pressable
                   onPress={() => setShowCreatePostModal(true)}
-                  style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 100, backgroundColor: '#0f4c5c', marginTop: 4 }}
+                  style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 100, backgroundColor: WEB_THEME.primary, marginTop: 4 }}
                 >
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 13, color: '#FFFFFF' }}>Đăng bài đầu tiên ngay</Text>
                 </Pressable>
@@ -734,7 +779,7 @@ export default function ProfileScreen() {
                     <View
                       key={post.id}
                       style={{
-                        backgroundColor: '#FFFFFF',
+                        backgroundColor: WEB_THEME.card,
                         borderRadius: 18,
                         padding: 18,
                         borderWidth: 1,
@@ -757,8 +802,8 @@ export default function ProfileScreen() {
                           {/* 2 Tags Bắt Buộc */}
                           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#E0F2FE', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
-                              <MapPin size={11} color="#0f4c5c" />
-                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#0f4c5c' }}>
+                              <MapPin size={11} color={WEB_THEME.primary} />
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: WEB_THEME.primary }}>
                                 {post.province}
                               </Text>
                             </View>

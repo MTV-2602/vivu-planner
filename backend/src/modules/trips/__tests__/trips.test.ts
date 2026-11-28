@@ -41,15 +41,43 @@ import {
 } from '../../../constants';
 import {
   VALID_TRIP_TRANSITIONS,
+  buildTripChatBudget,
   calculateActualExpenses,
   normalizeExpenseCategory,
   sanitizeBudgetBreakdown,
   ExpenseLogItem
 } from '../trips.router';
-import { buildRichPlacesFallback, generateDeterministicPlaceId } from '../../ai/gemini.service';
+import { buildRichPlacesFallback, generateDeterministicPlaceId, generateRichPlacesPool } from '../../ai/gemini.service';
+import { isPlaceInformationQuestion } from '../../ai/placeInformation.service';
 import { getCityCoordinates } from '../../places/places.service';
+import { getPhanThietPoolScope } from '../../places/phanThietPlaces';
 
 describe('Trip & Quota Business Rules', () => {
+  it('trả về điểm thật trong vùng Phan Thiết đã chọn và bỏ điểm dán nhầm ở TP.HCM', async () => {
+    const local = { id: 'local', name: 'Quán thử nghiệm ở Mũi Né', category: 'dining' as const, suggested_day: 1,
+      address: 'Hàm Tiến, Phan Thiết, Lâm Đồng', lat: 10.95, lng: 108.23, description: '', estimated_cost: null, rating: 4 };
+    const mislabeled = { ...local, id: 'wrong', name: 'Quán ở Sài Gòn', lat: 10.82, lng: 106.63 };
+    const conflictingAddress = { ...local, id: 'conflict', address: 'Quận 1, TP.HCM' };
+    const island = { ...local, id: 'island', name: 'Điểm thử nghiệm ở đảo', address: 'Phú Quý', lat: 10.52, lng: 108.95 };
+
+    const { places } = await generateRichPlacesPool({ destination_city: 'Phan Thiết', days_count: 2, budget_total: 5000000,
+      is_ai_pro: true, partner_places: [local, mislabeled, conflictingAddress, island] });
+    assert.ok(places.some(place => place.id === local.id));
+    assert.ok(places.some(place => place.source_maps_url?.includes('openstreetmap.org/')));
+    assert.ok(places.every(place => getPhanThietPoolScope('Phan Thiết')!.contains(place)));
+    assert.ok(!places.some(place => [mislabeled.id, conflictingAddress.id, island.id].includes(place.id)));
+    assert.ok(getPhanThietPoolScope('Bình Thuận - Phan Thiết, Phú Quý')!.contains(island));
+  });
+
+  it('phân biệt tra cứu thực đơn và giá công khai với hỏi số tiền đã chi của chuyến', () => {
+    assert.equal(isPlaceInformationQuestion('Quán dì út nên ăn món gì?'), true);
+    assert.equal(isPlaceInformationQuestion('Nên đi ăn quán dì út bao tiền?'), true);
+    assert.equal(isPlaceInformationQuestion('Khách sạn giá khoảng bao nhiêu?'), true);
+    assert.equal(isPlaceInformationQuestion('Chuyến đi đã chi bao nhiêu?'), false);
+    assert.equal(isPlaceInformationQuestion('Tôi còn lại bao nhiêu tiền?'), false);
+    assert.equal(isPlaceInformationQuestion('Chuyến đi này tốn bao nhiêu?'), false);
+  });
+
   it('should have standard free tier and admin quotas', () => {
     assert.equal(QUOTA_CONFIG.DEFAULT_FREE_TRIPS, 3);
     assert.equal(QUOTA_CONFIG.UNLIMITED_ADMIN_TRIPS, 9999);
@@ -362,6 +390,20 @@ describe('Trip & Quota Business Rules', () => {
     assert.equal(actual.attraction, 900000);
     assert.equal(actual.other, 150000);
     assert.equal(actual.total, 250000 + 45000 + 1200000 + 900000 + 150000);
+  });
+
+  it('calculates chat spending from expense logs even when itinerary estimates are missing', () => {
+    const result = buildTripChatBudget(3000000, {
+      expense_logs: [{ amount: 1500000, category: 'attraction', day_number: 1 }, { amount: 2000000, category: 'dining', day_number: 2 }],
+    }, [{ estimated_cost: null }, { estimated_cost: 0 }]);
+
+    assert.equal(result.actualSpent, 3500000);
+    assert.equal(result.remainingAfterActual, -500000);
+    assert.equal(result.knownEstimate, 0);
+    assert.equal(result.missingEstimates, 1);
+    assert.equal(result.actualByCategory.attraction, 1500000);
+    assert.deepEqual(result.actualByDay, { 1: 1500000, 2: 2000000 });
+    assert.equal(buildTripChatBudget(undefined, undefined).remainingAfterActual, null);
   });
 
   it('DEV-BE: should format budget_breakdown according to required schema specification', () => {

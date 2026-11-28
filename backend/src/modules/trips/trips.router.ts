@@ -5,6 +5,7 @@ import { createRateLimiter } from '../../middleware/rateLimiter';
 import { getSupabaseUserClient, supabaseAdmin } from '../../config/supabase';
 import { broadcastRealtime } from '../../utils/realtime';
 import { getCityCoordinates, searchPlaces, PlaceCandidate, fetchCandidatePlacesForCity } from '../places/places.service';
+import { filterSavedPlaceSuggestions, getPhanThietPoolScope } from '../places/phanThietPlaces';
 import { getDefaultPlacesForCity } from '../places/defaultPlaces';
 import { geocodeOnline } from '../places/geocoding.service';
 import { getWeatherForecast } from '../weather/weather.service';
@@ -463,7 +464,7 @@ router.get('/chat', requireAuth, async (req: any, res: Response) => {
   try {
     const { data: messages, error } = await supabaseAdmin
       .from('trip_chat_messages')
-      .select('*')
+      .select('role, content, created_at')
       .is('trip_id', null)
       .eq('user_id', req.user!.id)
       .order('created_at', { ascending: true });
@@ -1347,7 +1348,9 @@ router.get('/:id', requireAuth, async (req: any, res: Response) => {
 
     return res.json({
       ...trip,
-      preferences: responsePrefs,
+      preferences: trip.status === TripStatus.DRAFT && Array.isArray(responsePrefs?.pregen_places)
+        ? { ...responsePrefs, pregen_places: filterSavedPlaceSuggestions(trip.destination_city || '', responsePrefs.pregen_places) }
+        : responsePrefs,
       is_ai_pro: isTripPro,
       days: daysWithItems,
       revisions: revisions || [],
@@ -1388,7 +1391,7 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
       num_places
     } = req.body;
 
-    if (!destination_city) {
+    if (typeof destination_city !== 'string' || !destination_city.trim()) {
       return res.status(400).json({ error: 'Thiếu thông tin thành phố điểm đến' });
     }
 
@@ -1414,12 +1417,13 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
     const isPro = requestsPro && hasProAccess;
 
     const isCart = Boolean(mode === 'cart' || (cart_items && Array.isArray(cart_items) && cart_items.length > 0) || is_cart_mode === true);
-    const cityCoords = getCityCoordinates(destination_city);
+    const phanThietScope = getPhanThietPoolScope(destination_city);
+    const cityCoords = phanThietScope?.center ?? getCityCoordinates(destination_city);
 
     let partnerRichPlaces: any[] = [];
     if (isPro) {
       const relevantPartners = await getRelevantPartners(
-        destination_city,
+        phanThietScope ? 'Phan Thiết' : destination_city,
         cityCoords.lat,
         cityCoords.lng,
         preferences || {},
@@ -1496,7 +1500,7 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
   } catch (error: any) {
     console.error('[pregen-places error]:', error.message);
     const destCity = req.body?.destination_city || 'Hồ Chí Minh';
-    const cityCoords = getCityCoordinates(destCity);
+    const cityCoords = getPhanThietPoolScope(destCity)?.center ?? getCityCoordinates(destCity);
     const fallbackPlaces = buildRichPlacesFallback(
       destCity,
       Number(req.body?.days_count) || 2,
@@ -2929,13 +2933,6 @@ async function saveChatMessage(
   userId: string,
   role: 'user' | 'model',
   content: string,
-  meta?: {
-    adaptedItinerary?: any;
-    diff?: string;
-    previousSnapshot?: any;
-    isCreateTrip?: boolean;
-    createTripParams?: any;
-  }
 ) {
   try {
     await supabaseAdmin.from('trip_chat_messages').insert({
@@ -2943,11 +2940,6 @@ async function saveChatMessage(
       user_id: userId,
       role,
       content,
-      adapted_itinerary: meta?.adaptedItinerary || null,
-      diff: meta?.diff || null,
-      previous_snapshot: meta?.previousSnapshot || null,
-      is_create_trip: meta?.isCreateTrip || null,
-      create_trip_params: meta?.createTripParams || null
     });
   } catch (err: any) {
     console.warn('[saveChatMessage] Failed to save chat message to DB (table may not exist yet):', err.message);
@@ -2961,7 +2953,7 @@ router.get('/:id/chat', requireAuth, async (req: any, res: Response) => {
   try {
     const { data: messages, error } = await supabaseAdmin
       .from('trip_chat_messages')
-      .select('*')
+      .select('role, content, created_at')
       .eq('trip_id', tripId)
       .eq('user_id', req.user!.id)
       .order('created_at', { ascending: true });
@@ -2990,18 +2982,9 @@ router.post('/chat', requireAuth, aiChatLimiter, async (req: any, res: Response)
     // Save user message
     await saveChatMessage(null, req.user!.id, ChatMessageRole.USER, message);
 
-    const chatResponse = await chatWithItinerary(message, history || []);
-
-    // Save model response
-    await saveChatMessage(null, req.user!.id, ChatMessageRole.MODEL, chatResponse.responseText, {
-      isCreateTrip: chatResponse.isCreateTrip,
-      createTripParams: chatResponse.createTripParams
-    });
-
-    return res.json({
-      success: true,
-      ...chatResponse
-    });
+    const responseText = await chatWithItinerary(message, history || []);
+    await saveChatMessage(null, req.user!.id, ChatMessageRole.MODEL, responseText);
+    return res.json({ success: true, responseText });
   } catch (error: any) {
     console.error(`[General Chat Route] Error: ${error.message}`, error.stack);
     return res.status(500).json({ error: `Failed to process general chat with AI. Details: ${error.message}` });
@@ -3022,6 +3005,8 @@ router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Respo
     // 1. Lấy thông tin chuyến đi trước để kiểm tra quyền Pro theo chuyến
     const { data: trip, error: tripError } = await client.from('trips').select('*').eq('id', tripId).single();
     if (tripError || !trip) return res.status(404).json({ error: 'Trip not found' });
+    const canReadExpenses = trip.user_id === req.user!.id || req.isAdmin === true || req.user!.role === UserRole.ADMIN
+      || (await verifyTripAccess(tripId, req.user!.id)).hasAccess;
 
     // Save user message
     await saveChatMessage(tripId, req.user!.id, 'user', message);
@@ -3033,7 +3018,8 @@ router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Respo
       .eq('trip_id', tripId)
       .order('day_number', { ascending: true });
     
-    let previousSnapshot: any = null;
+    let previousSnapshot: GeneratedItinerary | undefined;
+    let scheduledItems: Array<{ estimated_cost?: number | null }> | undefined;
     let weatherForecast: any[] = [];
     if (dbDays && dbDays.length > 0) {
       const dayIds = dbDays.map(d => d.id);
@@ -3045,15 +3031,19 @@ router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Respo
         .order('order_index', { ascending: true });
 
       if (!itemsError && dbItems) {
+        const currentItems = dbItems.filter(item => item.status !== 'replaced' && item.status !== 'skipped');
+        scheduledItems = currentItems;
+        const estimatedTotal = currentItems.reduce((sum, item) => sum + (Number(item.estimated_cost) || 0), 0);
         previousSnapshot = {
           days: dbDays.map(d => ({
             day_number: d.day_number,
             date: d.date,
             weather_note: d.weather_summary?.note || '',
-            items: dbItems.filter(item => item.day_id === d.id)
+            items: currentItems.filter(item => item.day_id === d.id)
           })),
           budget_summary: {
-            estimated_total: dbItems.reduce((sum, item) => sum + (Number(item.estimated_cost) || 0), 0)
+            estimated_total: estimatedTotal,
+            remaining: Number(trip.budget_total) - estimatedTotal,
           }
         };
       }
@@ -3066,22 +3056,10 @@ router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Respo
       }
     }
 
-    const chatResponse = await chatWithItinerary(message, history || [], trip, previousSnapshot, weatherForecast);
-
-    // Save model response
-    await saveChatMessage(tripId, req.user!.id, 'model', chatResponse.responseText, {
-      adaptedItinerary: chatResponse.hasChanges ? chatResponse.adaptedItinerary : undefined,
-      diff: chatResponse.hasChanges ? chatResponse.diff : undefined,
-      previousSnapshot: chatResponse.hasChanges ? previousSnapshot : undefined,
-      isCreateTrip: chatResponse.isCreateTrip,
-      createTripParams: chatResponse.createTripParams
-    });
-
-    return res.json({
-      success: true,
-      ...chatResponse,
-      previousSnapshot
-    });
+    const budget = canReadExpenses ? buildTripChatBudget(trip.budget_total, trip.budget_breakdown, scheduledItems) : undefined;
+    const responseText = await chatWithItinerary(message, history || [], trip, previousSnapshot, weatherForecast, budget);
+    await saveChatMessage(tripId, req.user!.id, ChatMessageRole.MODEL, responseText);
+    return res.json({ success: true, responseText });
   } catch (error: any) {
     console.error(`[Trip Chat Route] Error: ${error.message}`, error.stack);
     return res.status(500).json({ error: `Failed to process chat with AI. Details: ${error.message}` });
@@ -4146,6 +4124,33 @@ export function calculateActualExpenses(logs: ExpenseLogItem[]): ActualExpenses 
   return result;
 }
 
+export function buildTripChatBudget(
+  budgetTotal: unknown,
+  budgetBreakdown: { expense_logs?: unknown } | null | undefined,
+  items?: { estimated_cost?: number | null }[],
+) {
+  const budget = Number(budgetTotal);
+  const planned = Number.isFinite(budget) && budget > 0 ? budget : null;
+  const logs: ExpenseLogItem[] = Array.isArray(budgetBreakdown?.expense_logs) ? budgetBreakdown.expense_logs : [];
+  const { total: actualSpent, ...actualByCategory } = calculateActualExpenses(logs);
+  const actualByDay: Record<number, number> = {};
+  for (const log of logs) {
+    const day = Number(log.day_number);
+    if (!Number.isInteger(day) || day < 1) continue;
+    actualByDay[day] = (actualByDay[day] ?? 0) + (Number(log.amount) || 0);
+  }
+  return {
+    planned,
+    actualSpent,
+    remainingAfterActual: planned === null ? null : planned - actualSpent,
+    recordedExpenseCount: logs.length,
+    actualByCategory,
+    actualByDay,
+    knownEstimate: items?.reduce((sum, item) => sum + (Number(item.estimated_cost) || 0), 0) ?? null,
+    missingEstimates: items?.filter(item => item.estimated_cost == null).length ?? null,
+  };
+}
+
 export function sanitizeBudgetBreakdown(raw: any, logs: ExpenseLogItem[]) {
   const base = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   const actual = calculateActualExpenses(logs);
@@ -4760,7 +4765,7 @@ router.get('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
         : (Array.isArray(breakdownCart) ? breakdownCart : []));
 
     const workspaceStage = prefs.workspace_stage || 'collecting';
-    const pregenPlaces = prefs.pregen_places || [];
+    const pregenPlaces = filterSavedPlaceSuggestions(trip.destination_city || '', prefs.pregen_places);
     const tombstones = asObject(prefs.cart_tombstones);
     const version = Number(prefs.cart_version) || 0;
 
@@ -4875,7 +4880,7 @@ router.put('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
           cart_tombstones: next.tombstones,
           workspace_stage: workspaceStage,
           cart_version: version,
-          ...(hasPregen ? { pregen_places: body.pregen_places } : {})
+          ...(hasPregen ? { pregen_places: filterSavedPlaceSuggestions(access.trip.destination_city || '', body.pregen_places) } : {})
         };
 
         const currentBreakdown = asObject(fresh.budget_breakdown);
@@ -4891,7 +4896,7 @@ router.put('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
             mergedCart: next.cart,
             tombstones: next.tombstones,
             workspaceStage,
-            pregenPlaces: Array.isArray(updatedPreferences.pregen_places) ? updatedPreferences.pregen_places : [],
+            pregenPlaces: filterSavedPlaceSuggestions(access.trip.destination_city || '', updatedPreferences.pregen_places),
             version
           }
         };
