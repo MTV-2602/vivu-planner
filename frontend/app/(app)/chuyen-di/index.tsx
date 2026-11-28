@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, Pressable, Platform, ActivityIndicator, Image, ImageBackground, useWindowDimensions,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Compass, Plus, LogOut, Calendar, MapPin, Wallet, DollarSign,
   RefreshCw, User, Shield, WifiOff, Crown, Trash2, Sparkles, X,
@@ -114,7 +114,7 @@ export default function Dashboard() {
   // Navbar quá hẹp (<380px): ẩn text, chỉ giữ icon để tránh tràn
   const isNarrow = width < 380;
   // Tham số ?paid=1 từ success.tsx (đã verify ở server, không cần gọi lại)
-  const { paid, annual_family } = useLocalSearchParams<{ paid?: string; annual_family?: string }>();
+  const { paid, annual_family, family_code } = useLocalSearchParams<{ paid?: string; annual_family?: string; family_code?: string }>();
   // Chỉ hiện banner db warning 1 lần để tránh spam
   const dbWarnShownRef = useRef(false);
 
@@ -126,8 +126,8 @@ export default function Dashboard() {
   const [showFamily, setShowFamily] = useState(false);
   const [preferredPlanId, setPreferredPlanId] = useState<string>();
   useEffect(() => {
-    if (annual_family === '1') setShowFamily(true);
-  }, [annual_family]);
+    if (annual_family === '1' || family_code) setShowFamily(true);
+  }, [annual_family, family_code]);
   const [confirmModal, setConfirmModal] = useState<{
     visible: boolean;
     title: string;
@@ -149,15 +149,22 @@ export default function Dashboard() {
   }, []);
 
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState('');
-
+  const queryClient = useQueryClient();
 
   // Xử lý banner thanh toán thành công: paid=1 (từ success.tsx, đã verify) hoặc tham số gateway cũ
   useEffect(() => {
     // Trường hợp 1: paid=1 — success.tsx đã gọi verify rồi, chỉ cần hiện banner
-    if (paid === '1') {
-      setPaymentSuccessMsg('🎉 Thanh toán thành công! Gói dịch vụ đã được kích hoạt thành công, mở khóa toàn bộ tính năng Bản đồ & Tải PDF cho tài khoản của bạn.');
-      refetchStatus();
-      // Xóa tham số paid khỏi URL để không hiện lại khi refresh
+    const reportPayment = (success: boolean) => {
+      if (success) {
+        setPaymentSuccessMsg('🎉 Thanh toán thành công! Gói dịch vụ đã được kích hoạt.');
+        void refetchStatus();
+        void queryClient.invalidateQueries({ queryKey: ['annual-pro-family', user?.id] });
+      } else {
+        notify.info('Đơn chưa được xác nhận kích hoạt. Vui lòng kiểm tra lại trong lịch sử giao dịch.');
+      }
+    };
+    if (paid === '1' || paid === '0') {
+      reportPayment(paid === '1');
       if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
         window.history.replaceState({}, typeof document !== 'undefined' ? document.title : '', window.location?.pathname || '');
       }
@@ -166,15 +173,16 @@ export default function Dashboard() {
     // Trường hợp 2: tham số gateway cũ (payment=success, resultCode=0, code=00) đổ thẳng vào /chuyen-di
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.search) {
       const search = window.location.search;
-      if (search && (search.includes('payment=success') || search.includes('resultCode=0') || search.includes('code=00'))) {
+      const params = new URLSearchParams(search);
+      if (params.get('payment') !== 'cancelled' && params.get('cancel') !== 'true'
+        && (params.get('payment') === 'success' || params.get('resultCode') === '0' || params.get('code') === '00')) {
         // Dọn URL ngay trước khi gọi API
         if (window.history?.replaceState) {
           window.history.replaceState({}, typeof document !== 'undefined' ? document.title : '', window.location?.pathname || '');
         }
-        api.get(`/payment/verify-return${search}`).then(() => {
-          setPaymentSuccessMsg('🎉 Thanh toán thành công! Gói dịch vụ đã được kích hoạt thành công, mở khóa toàn bộ tính năng Bản đồ & Tải PDF cho tài khoản của bạn.');
-          refetchStatus();
-        }).catch(() => {});
+        api.get(`/payment/verify-return${search}`)
+          .then(({ data }) => reportPayment(data?.success === true))
+          .catch(() => reportPayment(false));
       }
     }
   }, [paid]);
@@ -1028,7 +1036,7 @@ export default function Dashboard() {
         </View>
       </View>
     </ScrollView>
-    <AnnualFamilyModal visible={showFamily} onClose={() => setShowFamily(false)} onBuy={() => { setShowFamily(false); setPreferredPlanId('annual_family'); setShowPremiumModal(true); }} />
+    <AnnualFamilyModal visible={showFamily} inviteCode={family_code} userId={user?.id} onClose={() => setShowFamily(false)} onBuy={(planId) => { setShowFamily(false); setPreferredPlanId(planId ?? 'annual_family'); setShowPremiumModal(true); }} />
     <PremiumModal
       visible={showPremiumModal}
       preferredPlanId={preferredPlanId}

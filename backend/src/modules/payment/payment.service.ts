@@ -2,8 +2,8 @@ import crypto from 'crypto';
 import axios from 'axios';
 import { supabaseAdmin } from '../../config/supabase';
 import { broadcastRealtime } from '../../utils/realtime';
-import { PaymentStatus, PaymentMethod, computeGrant } from '../../constants';
-import { activateAnnualProOrder, ANNUAL_FAMILY_PLAN } from './annualPro';
+import { PaymentStatus, PaymentMethod } from '../../constants';
+import { activateAnnualProOrder, isFamilyOrder } from './annualPro';
 
 // Shared expiration constants
 export const PAYMENT_EXPIRE_SECONDS = 15 * 60; // 15 phút cho cổng PayOS expiredAt
@@ -402,34 +402,6 @@ export function decideActivation(params: DecideActivationParams): {
   return { shouldActivate: false, reason: `unsupported_status_${orderStatus}` };
 }
 
-// ─── User Credits Grant Helper ───────────────────────────────────────────────
-export async function grantCreditsToUser(
-  userId: string,
-  quotaGranted: number,
-  durationDays: number
-): Promise<void> {
-  if (![quotaGranted, durationDays].every(Number.isSafeInteger) || quotaGranted <= 0 || durationDays < 0 || quotaGranted > 2147483647 || durationDays > 36500) throw new Error('Cấu hình gói không hợp lệ.');
-  const { error: rpcErr } = await supabaseAdmin.rpc('grant_plan_credits', {
-    p_user_id: userId,
-    p_credits: quotaGranted,
-    p_duration_days: durationDays,
-  });
-
-  if (!rpcErr) return;
-  if (rpcErr.code !== 'PGRST202') throw rpcErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: current, error: fetchErr } = await supabaseAdmin.from('profiles').select('*').eq('id', userId).maybeSingle();
-    if (fetchErr || !current) throw fetchErr || new Error('Không tìm thấy người dùng.');
-    const computed = computeGrant(current, { quota_total_grant: quotaGranted, duration_days: durationDays });
-    let query = supabaseAdmin.from('profiles').update({ ...computed, is_premium: current.role === 'admin' || computed.pro_credits + computed.monthly_credits > 0, updated_at: new Date().toISOString() })
-      .eq('id', userId).eq('pro_credits', current.pro_credits).eq('monthly_credits', current.monthly_credits);
-    query = current.premium_until === null ? query.is('premium_until', null) : query.eq('premium_until', current.premium_until);
-    const { data: updated, error: updateErr } = await query.select().maybeSingle();
-    if (updateErr) throw updateErr;
-    if (updated) return;
-  }
-  throw new Error('Ví lượt vừa thay đổi. Vui lòng thử lại.');
-}
 // ─── Unified Order Activation Function (Single Source of Truth) ─────────────
 export interface ActivateOrderOptions {
   force?: boolean;
@@ -456,7 +428,8 @@ export async function activateOrderById(
   opts?: ActivateOrderOptions
 ): Promise<{ activated: boolean; reason?: string; userId?: string; plan?: string }> {
   try {
-    const vivuId = orderId.startsWith('VIVU') ? orderId : `VIVU${orderId}`;
+    if (!/^(?:VIVU|ADMIN_AUTO_)?\d+$/.test(orderId)) return { activated: false, reason: 'order_not_found' };
+    const vivuId = /^\d+$/.test(orderId) ? 'VIVU' + orderId : orderId;
     const numericCode = orderId.replace(/\D/g, '');
 
     // 1. Tìm đơn hàng trong DB
@@ -470,14 +443,13 @@ export async function activateOrderById(
       return { activated: false, reason: 'order_not_found' };
     }
 
-    // 2. Chống kích hoạt đôi: nếu đơn đã completed thì dừng ngay
+    const family = isFamilyOrder(order);
     if (order.status === PaymentStatus.COMPLETED) {
-      return {
-        activated: false,
-        reason: 'already_completed',
-        userId: order.user_id,
-        plan: order.plan,
-      };
+      if (!family) return { activated: false, reason: 'already_completed', userId: order.user_id, plan: order.plan };
+      const { data: purchase, error } = await supabaseAdmin.from('annual_pro_purchases')
+        .select('order_id').eq('order_id', order.id).maybeSingle();
+      if (error) throw error;
+      if (purchase) return { activated: false, reason: 'already_completed', userId: order.user_id, plan: order.plan };
     }
 
     // 3. Nếu KHÔNG PHẢI admin force: đối chiếu cổng thanh toán
@@ -493,7 +465,7 @@ export async function activateOrderById(
       if (order.method === PaymentMethod.PAYOS) {
         if (!isPaid || gatewayAmount === null) {
           const payosInfo = await getPayOSOrderInfo(order.order_code || numericCode);
-          if (payosInfo && (payosInfo.status === 'PAID' || payosInfo.code === '00')) {
+          if (payosInfo?.status === 'PAID') {
             isPaid = true;
             gatewayAmount = Number(payosInfo.amountPaid ?? payosInfo.amount ?? 0);
           }
@@ -509,7 +481,7 @@ export async function activateOrderById(
       }
 
       const decision = decideActivation({
-        orderStatus: order.status,
+        orderStatus: family && order.status === PaymentStatus.COMPLETED ? PaymentStatus.PENDING : order.status,
         orderAmount: Number(order.amount),
         gatewayAmount: gatewayAmount !== null ? gatewayAmount : -1,
         gatewayPaid: isPaid,
@@ -530,119 +502,18 @@ export async function activateOrderById(
       }
     }
 
-    if (order.plan === ANNUAL_FAMILY_PLAN) {
-      const activated = await activateAnnualProOrder(order.id, order.user_id);
-      if (activated) await broadcastOrderActivated(order);
-      return { activated, reason: activated ? undefined : 'already_completed', userId: order.user_id, plan: order.plan };
+    let activated: boolean;
+    if (family) {
+      activated = await activateAnnualProOrder(order.id, order.user_id);
+    } else {
+      const { data, error } = await supabaseAdmin.rpc('settle_individual_pro_order', {
+        p_order_id: order.id, p_user_id: order.user_id,
+      });
+      if (error) throw error;
+      activated = data === true;
     }
-
-    // 4. Chuyển trạng thái đơn sang completed một cách atomic (cho phép từ pending hoặc cancelled)
-    const previousStatus = order.status;
-    const { data: updatedOrders, error: updateErr } = await supabaseAdmin
-      .from('payment_orders')
-      .update({
-        status: PaymentStatus.COMPLETED,
-        completed_at: new Date().toISOString(),
-      })
-      .eq('id', order.id)
-      .in('status', [PaymentStatus.PENDING, PaymentStatus.CANCELLED])
-      .select('id, user_id, plan, amount, quota_granted, status');
-
-    if (updateErr || !updatedOrders || updatedOrders.length === 0) {
-      // Có thể đã hoàn tất bởi tiến trình chạy song song
-      const { data: latest } = await supabaseAdmin
-        .from('payment_orders')
-        .select('status')
-        .eq('id', order.id)
-        .maybeSingle();
-
-      if (latest?.status === PaymentStatus.COMPLETED) {
-        return {
-          activated: false,
-          reason: 'already_completed',
-          userId: order.user_id,
-          plan: order.plan,
-        };
-      }
-      return {
-        activated: false,
-        reason: updateErr?.message || 'failed_to_update_order_status',
-        userId: order.user_id,
-        plan: order.plan,
-      };
-    }
-
-    // 5. Đọc cấu hình gói cước từ pricing_plans (KHÔNG lọc is_active để gói bị ẩn vẫn kích hoạt được)
-    const { data: dbPlan, error: planErr } = await supabaseAdmin
-      .from('pricing_plans')
-      .select('id, amount, price, label, name, duration_days, quota_total_grant, is_active')
-      .eq('id', order.plan)
-      .maybeSingle();
-
-    if (planErr || !dbPlan) {
-      // Gói đã bị XÓA HẲN khỏi DB: hoàn lại trạng thái đơn, không đoán số ngày, yêu cầu admin xử lý tay
-      await supabaseAdmin
-        .from('payment_orders')
-        .update({
-          status: previousStatus,
-          completed_at: null,
-        })
-        .eq('id', order.id);
-
-      console.warn(
-        `[Payment] ⚠️ Plan "${order.plan}" not found in pricing_plans for order ${order.id}. Order reverted to ${previousStatus}. Manual admin intervention required.`
-      );
-      return {
-        activated: false,
-        reason: 'plan_deleted_manual_handling_required',
-        userId: order.user_id,
-        plan: order.plan,
-      };
-    }
-
-    // 6. Cộng lượt: ưu tiên quota_granted đã snapshot trong đơn nếu > 0
-    const quotaGranted =
-      Number(order.quota_granted) > 0
-        ? Number(order.quota_granted)
-        : Number(dbPlan.quota_total_grant ?? 1);
-    const durationDays = Number(order.duration_days_granted ?? dbPlan.duration_days ?? 0);
-
-    try {
-      await grantCreditsToUser(order.user_id, quotaGranted, durationDays);
-    } catch (grantErr: any) {
-      // Hoàn đơn về trạng thái cũ nếu cộng lượt lỗi để lần sau kích hoạt lại
-      await supabaseAdmin
-        .from('payment_orders')
-        .update({
-          status: previousStatus,
-          completed_at: null,
-        })
-        .eq('id', order.id);
-
-      console.error(
-        `[Payment] ❌ Credit grant failed for order ${order.id}, reverted to ${previousStatus}:`,
-        grantErr.message
-      );
-      return {
-        activated: false,
-        reason: `grant_credits_failed: ${grantErr.message}`,
-        userId: order.user_id,
-        plan: order.plan,
-      };
-    }
-
-    // 7. Phát broadcast Realtime để client cập nhật tức thì
-    await broadcastOrderActivated(order);
-
-    console.log(
-      `[Payment] ✅ Successfully activated order ${order.id} for user ${order.user_id} (plan: ${order.plan}, credits: ${quotaGranted}, duration: ${durationDays}d)`
-    );
-
-    return {
-      activated: true,
-      userId: order.user_id,
-      plan: order.plan,
-    };
+    if (activated) await broadcastOrderActivated(order);
+    return { activated, reason: activated ? undefined : 'already_completed', userId: order.user_id, plan: order.plan };
   } catch (err: any) {
     console.error('[Payment] activateOrderById exception:', err.message);
     return {

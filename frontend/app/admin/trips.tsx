@@ -11,6 +11,7 @@ import {
   Wallet,
 } from 'lucide-react-native';
 import { BRAND_COLORS, TripStatus } from '../../constants';
+import AdminActivityTrend from '../../components/admin/AdminActivityTrend';
 import {
   PageHeader,
   Card,
@@ -277,6 +278,8 @@ export default function AdminTripsPage() {
           />
         </View>
       </View>
+
+      <AdminActivityTrend metric="newTrips" />
 
       {/* 3. Main Card with Search, FilterChips, DataTable & Pagination */}
       <Card padding="none">

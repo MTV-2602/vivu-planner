@@ -188,6 +188,7 @@ export interface SavePlanPayload {
   duration_days: number;
   description?: string;
   is_active: boolean;
+  is_unlimited?: boolean;
   features?: string[];
   sort_order?: number;
 }
@@ -491,6 +492,14 @@ export function useAdminOverview(range: AdminRange = '30d') {
     },
     staleTime: 30_000,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useAdminActivityTrend(range: AdminRange) {
+  return useQuery<{ bucket: AdminBucket; series: Pick<OverviewSeriesItem, 'date' | 'newUsers' | 'newTrips'>[] }>({
+    queryKey: ['admin', 'activity-trend', range],
+    queryFn: async () => (await api.get('/admin/activity-trend', { params: { range } })).data,
+    staleTime: 30_000,
   });
 }
 
@@ -802,6 +811,7 @@ export function useDeleteUser() {
       queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'trips'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'activity-trend'] });
     },
   });
 }
@@ -856,6 +866,7 @@ export function useDeleteAdminTrip() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'trips'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'activity-trend'] });
     },
   });
 }

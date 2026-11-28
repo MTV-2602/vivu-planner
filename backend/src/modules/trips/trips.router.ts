@@ -1560,6 +1560,11 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
           error: 'Chỉ trưởng nhóm (người khởi tạo) mới có quyền chốt danh sách và tạo lịch trình chuyến đi!'
         });
       }
+      if (foundDraftTrip.status && foundDraftTrip.status !== TripStatus.DRAFT) {
+        return isFinalizing
+          ? res.status(200).json(foundDraftTrip)
+          : res.status(409).json({ error: 'Chuyến đi này đã được tạo.' });
+      }
       existingDraftTrip = foundDraftTrip;
     }
   }
@@ -1701,6 +1706,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         );
       }
       const validPartnerIds = new Set(manualPartners.map(p => p.id));
+      const keepUnscheduledPlaces = !isDraftOnly && req.body.keep_unscheduled_places === true;
       const pregenPlaces = req.body.pregen_places || preferences?.pregen_places || existingDraftTrip?.preferences?.pregen_places || [];
       const workspaceStage = req.body.workspace_stage || preferences?.workspace_stage || existingDraftTrip?.preferences?.workspace_stage || 'draft_pool';
       // Mã tham gia: tái dùng mã VIVU còn hạn của bản nháp, nếu không có thì sinh mã mới (không trùng)
@@ -1719,6 +1725,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         ai_tier: isAiPro ? 'pro' : 'standard',
         use_pro_workspace: Boolean(req.body.use_pro_workspace || preferences?.use_pro_workspace),
         creation_mode: 'manual',
+        ...(keepUnscheduledPlaces ? { standby_places: [] as Record<string, unknown>[] } : {}),
         pro_credit_consumed: Boolean(existingDraftTrip?.preferences?.pro_credit_consumed),
         quota_consumed: Boolean(existingDraftTrip?.preferences?.quota_consumed)
       };
@@ -1868,7 +1875,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         return timeline[orderInDay % timeline.length];
       };
 
-      safeCartItems.forEach((cItem, index) => {
+      safeCartItems.forEach((cItem) => {
         const place = cItem.place || cItem;
         const rawCost = cItem.custom_cost !== undefined ? cItem.custom_cost : place.estimated_cost;
         const estimatedCost = parseOptionalCost(rawCost, false);
@@ -1896,6 +1903,21 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         }
 
         const hasManualSchedule = Boolean(cItem.start_time && Number(cItem.day_number) > 0);
+        if (keepUnscheduledPlaces && !hasManualSchedule) {
+          const name = place.name || place.title || cItem.title;
+          enrichedPreferences.standby_places.push({
+            id: rawPlaceId ? String(rawPlaceId) : crypto.randomUUID(),
+            name,
+            category: normalizedType,
+            address: place.address || place.description || cItem.notes || '',
+            lat: Number(place.lat) || lat,
+            lng: Number(place.lng) || lng,
+            cost: estimatedCost,
+            suggestedDuration: Number(cItem.durationMinutes) || 90,
+            ...(itemPartnerId && { partner_id: itemPartnerId, is_partner: true, is_pro_partner: true }),
+          });
+          return;
+        }
         let matchedDay: any;
         let finalStartTime: string | null = null;
         let finalEndTime: string | null = null;
@@ -2007,6 +2029,12 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
 
       // 5. Cập nhật quota chuyến đi (Pro hoặc Free): CHỈ trừ khi KHÔNG phải bản nháp đang chọn giỏ/mời nhóm (!isDraftOnly)
       if (!isDraftOnly) {
+        // Lưu giỏ chờ trước khi RPC trừ lượt cập nhật preferences của chuyến.
+        if (keepUnscheduledPlaces) {
+          const { error: standbyError } = await supabaseAdmin.from('trips')
+            .update({ preferences: enrichedPreferences }).eq('id', trip.id);
+          if (standbyError) throw standbyError;
+        }
         const deductResult = await deductTripQuota(userId, isAiPro, existingDraftTrip, trip.id, profile);
         if (!deductResult.success) {
           if (!existingDraftTrip && deductResult.safeToDelete) {
@@ -2021,6 +2049,12 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         if (deductResult.deducted) {
           quotaDeducted = true;
         }
+      }
+
+      if (!isDraftOnly) {
+        const { error: finalizeError } = await supabaseAdmin.from('trips')
+          .update({ status: TripStatus.ACTIVE }).eq('id', trip.id).eq('status', TripStatus.DRAFT);
+        if (finalizeError) throw finalizeError;
       }
 
       // 6. Trả về status 201 với dữ liệu trip và days kèm items đã tạo, KHÔNG gọi AI generateItinerary
@@ -4130,7 +4164,7 @@ export function sanitizeBudgetBreakdown(raw: any, logs: ExpenseLogItem[]) {
 export async function verifyTripAccess(tripId: string, userId: string, isAdmin = false) {
   const { data: trip, error: tripErr } = await supabaseAdmin
     .from('trips')
-    .select('id, user_id, destination_city, destination_province, destination_lat, destination_lng, preferences, budget_breakdown, updated_at')
+    .select('id, user_id, destination_city, destination_province, destination_lat, destination_lng, preferences, budget_breakdown, updated_at, status')
     .eq('id', tripId)
     .maybeSingle();
 
@@ -4680,7 +4714,7 @@ router.get('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
     if (!access.hasAccess && inviteToken) {
       const tripData = access.trip || (await supabaseAdmin
         .from('trips')
-        .select('id, user_id, destination_city, destination_province, destination_lat, destination_lng, preferences, budget_breakdown, updated_at')
+        .select('id, user_id, destination_city, destination_province, destination_lat, destination_lng, preferences, budget_breakdown, updated_at, status')
         .eq('id', id)
         .maybeSingle()).data;
 
@@ -4713,6 +4747,8 @@ router.get('/:id/shared-cart', requireAuth, async (req: any, res: Response) => {
     if (!access.hasAccess) return res.status(403).json({ error: 'Bạn không có quyền xem giỏ hàng chung của chuyến đi này' });
 
     const trip = access.trip;
+    if (trip.status && trip.status !== TripStatus.DRAFT) return res.json({ finalized_trip_id: trip.id });
+
     const prefs = asObject(trip.preferences);
     const breakdown = asObject(trip.budget_breakdown);
     const breakdownCart = breakdown.draft_cart || breakdown.shared_cart;

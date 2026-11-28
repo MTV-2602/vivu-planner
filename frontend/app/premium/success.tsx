@@ -9,17 +9,17 @@ export default function PremiumSuccessRedirect() {
 
   useEffect(() => {
     async function processRedirect() {
+      let activated = false;
       try {
         const search = (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.search) ? window.location.search : '';
         if (search) {
-          await api.get(`/payment/verify-return${search}`);
+          const { data } = await api.get(`/payment/verify-return${search}`);
+          activated = data?.success === true;
         }
       } catch (e) {
         console.error('Redirect verify error:', e);
       } finally {
-        // Luôn chuyển về /chuyen-di?paid=1 để trang chủ hiển thị banner thành công
-        // mà không cần gọi verify-return lại (đã xử lý ở trên)
-        router.replace('/chuyen-di?paid=1' as any);
+        router.replace(activated ? '/chuyen-di?paid=1' : '/chuyen-di?paid=0');
       }
     }
     processRedirect();

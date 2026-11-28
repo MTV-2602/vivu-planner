@@ -4,9 +4,7 @@ import { requireAdmin } from '../../middleware/requireAdmin';
 import { supabaseAdmin, isDbMocked } from '../../config/supabase';
 import { broadcastRealtime } from '../../utils/realtime';
 
-import { autoCancelExpiredOrders, loadPlansFromDb, activatePremiumForUser } from '../payment/payment.router';
-import * as paymentRouter from '../payment/payment.router';
-import { grantCreditsToUser } from '../payment/payment.service';
+import { autoCancelExpiredOrders, loadPlansFromDb, activateOrderById } from '../payment/payment.router';
 import { formatPostRow } from '../posts/posts.router';
 import {
   UserRole,
@@ -38,54 +36,38 @@ const router = Router();
 router.use(requireAuth);
 router.use(requireAdmin);
 
-/**
- * Gọi hàm activateOrderById từ payment.router (nếu có) hoặc fallback an toàn
- */
-async function callActivateOrderById(
-  orderId: string,
-  opts: { force?: boolean; source?: 'gateway' | 'admin' } = { force: true, source: 'admin' }
-): Promise<{ activated: boolean; reason?: string; userId?: string; plan?: string }> {
-  if (typeof (paymentRouter as any).activateOrderById === 'function') {
-    return (paymentRouter as any).activateOrderById(orderId, opts);
+router.get('/activity-trend', async (req: Request, res: Response) => {
+  try {
+    const { from, to, bucket } = resolveDateRange(req.query.range as string);
+    const keys = generateDateBuckets(from, to, bucket);
+    const bucketKey = bucket === 'month' ? formatVNLocalMonth : formatVNLocalDate;
+    const pageSize = 1000;
+
+    const countByBucket = async (table: 'profiles' | 'trips') => {
+      const counts = new Map<string, number>();
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabaseAdmin.from(table).select('created_at')
+          .gte('created_at', from).lte('created_at', to)
+          .order('created_at').order('id').range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        for (const row of data) {
+          const key = bucketKey(row.created_at);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+        if (data.length < pageSize) return counts;
+      }
+    };
+
+    const [users, trips] = await Promise.all([countByBucket('profiles'), countByBucket('trips')]);
+    return res.json({
+      bucket,
+      series: keys.map(date => ({ date, newUsers: users.get(date) ?? 0, newTrips: trips.get(date) ?? 0 })),
+    });
+  } catch (error) {
+    console.error('[Admin Activity Trend]', error);
+    return res.status(500).json({ error: 'Không tải được xu hướng hoạt động.' });
   }
-
-  // Fallback an toàn khi payment.router chưa hoàn tất export
-  const { data: order } = await supabaseAdmin
-    .from('payment_orders')
-    .select('*')
-    .eq('id', orderId)
-    .maybeSingle();
-
-  if (!order) {
-    return { activated: false, reason: 'not_found' };
-  }
-
-  if (order.status === PaymentStatus.COMPLETED || order.status === 'success') {
-    return { activated: false, reason: 'already_completed' };
-  }
-
-  const { data: updated, error: updErr } = await supabaseAdmin
-    .from('payment_orders')
-    .update({
-      status: PaymentStatus.COMPLETED,
-      completed_at: new Date().toISOString(),
-    })
-    .eq('id', orderId)
-    .in('status', [PaymentStatus.PENDING, PaymentStatus.CANCELLED])
-    .select();
-
-  if (updErr || !updated || updated.length === 0) {
-    return { activated: false, reason: 'already_completed' };
-  }
-
-  await activatePremiumForUser(order.user_id, order.plan || 'monthly', order);
-  return {
-    activated: true,
-    reason: 'admin_force_activated',
-    userId: order.user_id,
-    plan: order.plan,
-  };
-}
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. GET /api/admin/overview - Tổng quan KPI, biểu đồ & thống kê hệ thống
@@ -678,7 +660,7 @@ router.post('/orders/:id/activate', async (req: Request, res: Response) => {
     }
 
     // 2. Kích hoạt đơn hàng qua activateOrderById
-    const activateResult = await callActivateOrderById(orderId, { force: true, source: 'admin' });
+    const activateResult = await activateOrderById(orderId, { force: true, source: 'admin' });
 
     if (!activateResult.activated && activateResult.reason === 'already_completed') {
       return res.status(409).json({ error: 'Đơn hàng đã hoàn tất trước đó', code: 'ORDER_ALREADY_COMPLETED' });
@@ -917,6 +899,7 @@ const handleUpdateUserCredits = async (req: Request, res: Response) => {
       const result = await query.select().maybeSingle();
       updatedProfile = result.data; updateErr = result.error;
     }
+    if (updateErr?.message === 'ACTIVE_FAMILY_PLAN') return res.status(409).json({ error: 'Tài khoản đang dùng gói Gia Đình.' });
     if (updateErr?.message?.includes('WALLET_CONFLICT') || (!updateErr && !updatedProfile)) {
       return res.status(409).json({ error: 'Ví lượt vừa thay đổi. Vui lòng tải lại và thử lại.' });
     }
@@ -1458,32 +1441,26 @@ router.put('/users/:id/package', async (req: Request, res: Response) => {
         return res.status(400).json({ error: `Gói cước không tồn tại: ${targetPlanKey}` });
       }
 
-      const grantCredits = Number(dbPlan.quota_total_grant ?? 1);
-      const durationDays = Number(dbPlan.duration_days ?? 0);
-
-      await grantCreditsToUser(userId, grantCredits, durationDays);
-
-      // Tạo đơn hoàn tất tự động ghi vết admin (PaymentMethod.ADMIN)
-      const orderId = `ADMIN_AUTO_${Date.now()}`;
-      const adminOrder = {
-        id: orderId,
-        user_id: userId,
-        method: PaymentMethod.ADMIN,
-        plan: dbPlan.id,
-        amount: Number(dbPlan.amount ?? 0),
-        quota_granted: grantCredits,
-        duration_days_granted: durationDays,
-        status: PaymentStatus.COMPLETED,
-        order_code: String(Date.now()),
-        created_at: new Date().toISOString(),
-      };
-      let { error: auditErr } = await supabaseAdmin.from('payment_orders').insert(adminOrder);
-      if (auditErr?.code === 'PGRST204' && auditErr.message?.includes('duration_days_granted')) {
-        const { duration_days_granted, ...legacyOrder } = adminOrder;
-        const retry = await supabaseAdmin.from('payment_orders').insert(legacyOrder);
-        auditErr = retry.error;
+      const isFamily = dbPlan.is_unlimited === true;
+      const orderCode = String(Date.now());
+      const orderId = 'ADMIN_AUTO_' + orderCode;
+      const { error: orderError } = await supabaseAdmin.from('payment_orders').insert({
+        id: orderId, user_id: userId, method: PaymentMethod.ADMIN, plan: dbPlan.id,
+        amount: Number(dbPlan.amount), quota_granted: isFamily ? 0 : Number(dbPlan.quota_total_grant),
+        duration_days_granted: dbPlan.duration_days, is_family_plan: isFamily,
+        replace_personal: req.body.replacePersonal === true,
+        status: PaymentStatus.PENDING, order_code: orderCode,
+      });
+      if (orderError) throw orderError;
+      const { error: settlementError } = await supabaseAdmin.rpc(
+        isFamily ? 'activate_annual_pro_order' : 'settle_individual_pro_order',
+        { p_order_id: orderId, p_user_id: userId },
+      );
+      if (settlementError) {
+        await supabaseAdmin.from('payment_orders').update({ status: PaymentStatus.CANCELLED })
+          .eq('id', orderId).eq('status', PaymentStatus.PENDING);
+        throw settlementError;
       }
-      if (auditErr) console.error('[Admin Package] Đã cấp lượt nhưng không ghi được đơn đối soát:', { userId, orderId, grantCredits, durationDays, error: auditErr.message });
     } else {
       if (quota_used !== undefined || is_premium !== undefined) return res.status(400).json({ error: 'Không được sửa lịch sử sử dụng hoặc quyền Pro trực tiếp. Hãy điều chỉnh ví lượt.' });
       const { data: current } = await supabaseAdmin.from('profiles').select('*').eq('id', userId).maybeSingle();
@@ -1503,6 +1480,12 @@ router.put('/users/:id/package', async (req: Request, res: Response) => {
 
     return res.json({ success: true, message: 'Cập nhật gói người dùng thành công', data: updatedProfile });
   } catch (err: any) {
+    const conflict: Record<string, string> = {
+      ACTIVE_FAMILY_PLAN: 'Tài khoản đang dùng gói Gia Đình.',
+      ALREADY_IN_FAMILY: 'Tài khoản đang thuộc nhóm Gia Đình khác.',
+      CONFIRM_REPLACE_PERSONAL: 'Cần xác nhận thay thế gói Pro cá nhân.',
+    };
+    if (conflict[err.message]) return res.status(409).json({ error: conflict[err.message] });
     return res.status(500).json({ error: 'Failed to update user package', details: err.message });
   }
 });
@@ -1533,10 +1516,11 @@ router.post('/plans', async (req: Request, res: Response) => {
 
     const { data: existingDbPlans, error: fetchErr } = await supabaseAdmin
       .from('pricing_plans')
-      .select('id');
+      .select('id, is_unlimited');
     if (fetchErr) throw fetchErr;
 
-    const existingIdSet = new Set((existingDbPlans || []).map((x: any) => String(x.id)));
+    const existingTypes = new Map((existingDbPlans || []).map(plan => [String(plan.id), plan.is_unlimited === true]));
+    const existingIdSet = new Set(existingTypes.keys());
     const assignedIdsInBatch = new Set<string>();
     const sanitizedPlans: any[] = [];
 
@@ -1581,7 +1565,12 @@ router.post('/plans', async (req: Request, res: Response) => {
         return res.status(400).json({ error: 'Giá niêm yết phải lớn hơn giá ưu đãi.', field: 'original_amount', planId });
       }
 
-      const rawQuota = p.quota_total_grant;
+      const savedType = planId ? existingTypes.get(planId) : undefined;
+      if (savedType !== undefined && p.is_unlimited !== undefined && p.is_unlimited !== savedType) {
+        return res.status(400).json({ error: 'Loại của gói đã tồn tại. Hãy tạo gói mới nếu muốn đổi loại.', field: 'is_unlimited', planId });
+      }
+      const isFamily = savedType ?? (planId === 'annual_family' || p.is_unlimited === true);
+      const rawQuota = isFamily ? 0 : p.quota_total_grant;
       const numQuota = Number(rawQuota);
       if (
         rawQuota === undefined ||
@@ -1589,7 +1578,7 @@ router.post('/plans', async (req: Request, res: Response) => {
         rawQuota === '' ||
         isNaN(numQuota) ||
         !Number.isInteger(numQuota) ||
-        numQuota < 1
+        (!isFamily && numQuota < 1)
       ) {
         return res.status(400).json({
           error: 'Số lượt cấp (quota_total_grant) phải là số nguyên lớn hơn hoặc bằng 1.',
@@ -1606,10 +1595,10 @@ router.post('/plans', async (req: Request, res: Response) => {
         rawDuration === '' ||
         isNaN(numDuration) ||
         !Number.isInteger(numDuration) ||
-        numDuration < 0
+        numDuration < (isFamily ? 1 : 0) || numDuration > (isFamily ? 3650 : 36500)
       ) {
         return res.status(400).json({
-          error: 'Thời hạn (duration_days) phải là số nguyên lớn hơn hoặc bằng 0.',
+          error: isFamily ? 'Gói Gia Đình cần thời hạn từ 1 đến 3650 ngày.' : 'Thời hạn phải từ 0 đến 36500 ngày.',
           field: 'duration_days',
           planId,
         });
@@ -1666,13 +1655,13 @@ router.post('/plans', async (req: Request, res: Response) => {
         amount: numAmount,
         price: numAmount,
         ...(p.original_amount !== undefined ? { original_amount: originalAmount } : {}),
-        quota_total_grant: finalId === 'annual_family' ? 1 : numQuota,
-        duration_days: finalId === 'annual_family' ? 365 : numDuration,
+        quota_total_grant: numQuota,
+        duration_days: numDuration,
         is_active: isActive,
         description,
         features,
         sort_order: sortOrder,
-        is_unlimited: finalId === 'annual_family',
+        is_unlimited: isFamily,
       });
     }
 

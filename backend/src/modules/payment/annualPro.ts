@@ -3,6 +3,11 @@ import { getMailTransporter } from '../auth/auth.service';
 
 export const ANNUAL_FAMILY_PLAN = 'annual_family';
 
+export function isFamilyOrder(order: { plan: string; is_family_plan?: boolean | null }) {
+  return order.is_family_plan === true || order.plan === ANNUAL_FAMILY_PLAN;
+}
+
+
 export async function getAnnualProUntil(userId: string): Promise<string | null> {
   if (isDbMocked) return null;
   try {

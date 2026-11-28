@@ -20,6 +20,9 @@ export interface PaymentStatus {
   isPremium: boolean;
   remainingTrips: number;
   annualUntil?: string | null;
+  familyRole?: 'owner' | 'member' | null;
+  hasIndividualPro?: boolean;
+  familyActivationPending?: boolean;
   singleCredits?: number;
   monthlyCredits?: number;
   rawMonthlyCredits?: number;
@@ -69,7 +72,7 @@ export function normalizePlans(raw: any): PricingPlan[] {
       const id = String(item.id || `plan_${index}`);
       const label = String(item.label || item.name || id);
       const amount = Number(item.amount ?? item.price ?? 0);
-      const quota_total_grant = Number(item.quota_total_grant ?? 1);
+      const quota_total_grant = item.is_unlimited === true ? 0 : Number(item.quota_total_grant ?? 1);
       const duration_days = Number(item.duration_days ?? 0);
       const description = typeof item.description === 'string' ? item.description : '';
       const sort_order = Number(item.sort_order ?? index);
@@ -110,7 +113,7 @@ export function normalizePlans(raw: any): PricingPlan[] {
  * duration_days > 0 => `${N} lượt • ${D} ngày`
  */
 export function describePlan(plan: { quota_total_grant?: number; duration_days?: number; is_unlimited?: boolean }): string {
-  if (plan.is_unlimited) return 'Pro không giới hạn • 1 năm';
+  if (plan.is_unlimited) return 'Pro không giới hạn • ' + (plan.duration_days === 365 ? '1 năm' : (plan.duration_days ?? 365) + ' ngày');
   const quota = plan.quota_total_grant ?? 1;
   const days = plan.duration_days ?? 0;
   if (days <= 0) {
@@ -237,6 +240,7 @@ export function formatWallet(status?: PaymentStatus | null): WalletFormatResult 
  */
 export function formatHeaderChip(status?: PaymentStatus | null): { text: string; isPro: boolean; color: string } {
   if (status?.annualUntil) return { text: '👑 Pro Gia Đình', isPro: true, color: '#D4A017' };
+  if (status?.familyActivationPending) return { text: 'Gia Đình chờ kích hoạt', isPro: false, color: '#B45309' };
   const remaining = status?.remainingTrips ?? 0;
   if (remaining > 0) {
     let days: number | null = null;

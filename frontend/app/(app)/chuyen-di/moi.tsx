@@ -15,7 +15,6 @@ import {
 import { api } from '../../../lib/api';
 import { useRealtimeChannel, draftCartTopic, tripTopic } from '../../../lib/realtime';
 import { clearCache } from '../../../lib/cache';
-import { requestNotificationPermission, scheduleTripReminder } from '../../../lib/notifications';
 import { useAuth } from '../../../hooks/useAuth';
 import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { formatWallet } from '../../../lib/plans';
@@ -27,7 +26,6 @@ import TripDateRange from '../../../components/cart/TripDateRange';
 import LiveBudgetBar from '../../../components/cart/LiveBudgetBar';
 import CuratedMap, { getCityCenterCoords } from '../../../components/map/CuratedMap';
 import GoogleMapsRoutePlanner, { RouteWaypoint } from '../../../components/map/GoogleMapsRoutePlanner';
-import GoogleCalendarWorkspace, { CalendarEventItem, StandbyPlaceItem, CalendarDeltaAction } from '../../../components/workspace/GoogleCalendarWorkspace';
 import { getCalendarTimeRange } from '../../../lib/calendarTime';
 import { PlaceItem, isProLocalPlace, formatPlaceCost, formatPlacePrice, withoutLegacyGeneratedPrice } from '../../../components/map/PlacePopup';
 import { getCuratedPlacesForCity } from '../../../constants/curatedPlaces';
@@ -154,7 +152,7 @@ function calculateMinimumBudget(startDateStr: string, endDateStr: string, travel
 
 // Web-only: render <input type="date">; Native: plain TextInput
 // Loading screen with spinning compass + progress + cancel
-function LoadingScreen({ stage, onCancel }: { stage: number; onCancel: () => void }) {
+function LoadingScreen({ stage }: { stage: number }) {
   const spinAnim = useRef(new Animated.Value(0)).current;
   const ringAnim = useRef(new Animated.Value(0)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
@@ -228,13 +226,7 @@ function LoadingScreen({ stage, onCancel }: { stage: number; onCancel: () => voi
           {LOADING_STAGES[stage]}
         </Text>
 
-        {/* Cancel button */}
-        <Pressable
-          onPress={onCancel}
-          style={{ marginTop: 8, paddingHorizontal: 32, paddingVertical: 12, borderRadius: 24, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.05)' }}
-        >
-          <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 14, fontWeight: '600' }}>✕ Hủy tạo lịch trình</Text>
-        </Pressable>
+
       </View>
     </View>
   );
@@ -254,18 +246,11 @@ export default function TripWizard() {
   const [loading, setLoading] = useState(false);
   const [loadingStage, setLoadingStage] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
-  const abortControllerRef = useRef<AbortController | null>(null);
   const mainScrollViewRef = useRef<ScrollView | null>(null);
   // Ref cho timer chuyển hướng trip_finalized để có thể cancel khi unmount
   const finalizeNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCancelLoading = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setLoading(false);
-    setErrorMsg('');
-    setStep(1);
-  };
+
 
   // Form state
   const { user, isAdmin } = useAuth();
@@ -374,7 +359,6 @@ export default function TripWizard() {
       setUseProWorkspace(false);
     }
   }, [useProWorkspace, canAccessWorkspace]);
-  const [workspaceStage, setWorkspaceStage] = useState<'collecting' | 'scheduling'>('collecting');
   const [pregenPlaces, setPregenPlaces] = useState<any[]>([]);
   const [loadingPregen, setLoadingPregen] = useState(false);
   const [placeSearchQuery, setPlaceSearchQuery] = useState('');
@@ -398,11 +382,8 @@ export default function TripWizard() {
     added_by_id?: string;
     updated_at?: number;
   }[]>([]);
-  const [externalDelta, setExternalDelta] = useState<CalendarDeltaAction | null>(null);
   const cartItemsRef = useRef(cartItems);
   cartItemsRef.current = cartItems;
-  const workspaceStageRef = useRef(workspaceStage);
-  workspaceStageRef.current = workspaceStage;
   const [editingCostPlaceId, setEditingCostPlaceId] = useState<string | null>(null);
   const [editCostInput, setEditCostInput] = useState('');
   const [hoveredPoolPlaceId, setHoveredPoolPlaceId] = useState<string | null>(null);
@@ -583,17 +564,6 @@ export default function TripWizard() {
     }
   };
 
-  const handleEventDelta = useCallback((delta: CalendarDeltaAction) => {
-    const currentUserId = user?.id;
-    if (draftTripIdRef.current && currentUserId) {
-      draftSendRef.current('calendar_delta', {
-        delta,
-        updated_by: currentUserId,
-        timestamp: Date.now(),
-      });
-    }
-  }, [user?.id]);
-
   // Phát thông báo broadcast chuyển trang đồng bộ cho tất cả thành viên trong nhóm đang cùng chọn giỏ hàng
   const broadcastTripFinalized = async (targetTripId: string) => {
     if (!draftTripIdRef.current) return;
@@ -638,16 +608,7 @@ export default function TripWizard() {
       const serverPlaces = snap.pregen_places;
       setPregenPlaces(prev => (JSON.stringify(prev) === JSON.stringify(serverPlaces) ? prev : serverPlaces));
     }
-    const remoteStage = snap.workspace_stage;
-    if ((remoteStage === 'collecting' || remoteStage === 'scheduling') && remoteStage !== workspaceStageRef.current) {
-      workspaceStageRef.current = remoteStage;
-      setWorkspaceStage(remoteStage);
-      if (!opts?.silent) {
-        showGroupToast(remoteStage === 'scheduling'
-          ? '🚀 Trưởng nhóm đã chuyển sang bước Xếp lịch trình!'
-          : '📝 Trưởng nhóm đã quay lại bước Chọn thêm địa điểm!', 3500);
-      }
-    }
+
   };
 
   // Lấy lại giỏ hàng chuẩn từ server (resync khi kết nối lại / quay lại app / poll dự phòng)
@@ -659,6 +620,10 @@ export default function TripWizard() {
         headers: params.token ? { 'x-invite-token': params.token } : undefined,
       });
       if (draftTripIdRef.current !== tripId) return;
+      if (res.data?.finalized_trip_id) {
+        router.replace(APP_ROUTES.TRIP_DETAIL(res.data.finalized_trip_id) as any);
+        return;
+      }
       applyServerSnapshot(res.data, { ...opts, force: true });
     } catch (e) {
       // Im lặng khi resync
@@ -883,8 +848,6 @@ export default function TripWizard() {
     draftTripIdRef.current = draftId;
     setStep(4);
     setUseProWorkspace(true);
-    setWorkspaceStage('collecting');
-    workspaceStageRef.current = 'collecting';
 
     let cancelled = false;
     const joinAndFetchDraft = async () => {
@@ -904,6 +867,10 @@ export default function TripWizard() {
       try {
         const res: any = await api.get(`/trips/${draftId}`);
         const t = res.data;
+        if (t?.status && t.status !== 'draft') {
+          router.replace(APP_ROUTES.TRIP_DETAIL(draftId) as any);
+          return;
+        }
         if (t) {
           if (t.user_id) setDraftOwnerId(t.user_id);
           if (t.destination_city) setDestinationCity(t.destination_city);
@@ -932,11 +899,7 @@ export default function TripWizard() {
           if (remotePlaces && Array.isArray(remotePlaces) && remotePlaces.length > 0) {
             setPregenPlaces(remotePlaces.map(withoutLegacyGeneratedPrice));
           }
-          const remoteStage = t.workspace_stage || t.preferences?.workspace_stage;
-          if (remoteStage === 'scheduling' || remoteStage === 'collecting') {
-            setWorkspaceStage(remoteStage);
-            workspaceStageRef.current = remoteStage;
-          }
+
           setHydratedDraftId(draftId);
         }
       } catch (e) {}
@@ -1034,26 +997,9 @@ export default function TripWizard() {
           showGroupToast(`👥 ${sender} đã làm trống giỏ hàng!`);
         }
       },
-      calendar_delta: (payload: any) => {
-        if (payload?.delta && payload.updated_by !== user?.id) {
-          setExternalDelta({ ...payload.delta });
-        }
-      },
       pregen_places_updated: (payload: any) => {
         if (payload?.places && Array.isArray(payload.places) && payload.places.length > 0) {
           setPregenPlaces(payload.places);
-        }
-      },
-      stage_changed: (payload: any) => {
-        const stage = payload?.stage;
-        if ((stage === 'scheduling' || stage === 'collecting') && stage !== workspaceStageRef.current) {
-          workspaceStageRef.current = stage;
-          setWorkspaceStage(stage);
-          if (stage === 'scheduling') {
-            showGroupToast(`🚀 ${payload.senderName || 'Trưởng nhóm'} đã chuyển sang bước Xếp lịch trình!`, 3500);
-          } else {
-            showGroupToast(`📝 ${payload.senderName || 'Trưởng nhóm'} đã quay lại bước Chọn thêm địa điểm!`, 3500);
-          }
         }
       },
       trip_finalized: (payload: any) => {
@@ -1172,7 +1118,7 @@ export default function TripWizard() {
           special_requirements: specialRequirements,
           creation_mode: 'manual',
           draft_cart: cartItems,
-          workspace_stage: workspaceStage,
+          workspace_stage: 'collecting',
           pregen_places: pregenPlaces,
           is_ai_pro: true,
           ai_tier: 'pro',
@@ -1197,31 +1143,6 @@ export default function TripWizard() {
     } finally {
       setIsCreatingDraftGroup(false);
     }
-  };
-
-  // Đồng bộ bước làm việc (4A/4B) cho cả nhóm: broadcast tức thì + ghi stage lên server (không đụng giỏ hàng)
-  const syncWorkspaceStage = (stage: 'collecting' | 'scheduling') => {
-    workspaceStageRef.current = stage;
-    setWorkspaceStage(stage);
-    if (!draftTripIdRef.current) return;
-    const senderName = user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Trưởng nhóm';
-    draftSendRef.current('stage_changed', { stage, senderName });
-    persistSharedCart({ workspace_stage: stage });
-  };
-
-  // Đội trưởng chuyển bước sang Xếp lịch trình 4B và đồng bộ cho cả nhóm
-  const handleCaptainAdvanceToScheduling = () => {
-    if (cartItems.length === 0) {
-      setErrorMsg('Vui lòng chọn ít nhất 1 địa điểm vào giỏ hàng trước khi lên lịch!');
-      return;
-    }
-    setErrorMsg('');
-    syncWorkspaceStage('scheduling');
-  };
-
-  // Đội trưởng quay lại bước Chọn địa điểm 4A và đồng bộ cho cả nhóm
-  const handleBackToCollecting = () => {
-    syncWorkspaceStage('collecting');
   };
 
   // ── LẮNG NGHE SỰ KIỆN CLICK THÊM GIỎ TỪ BẢN ĐỒ BƯỚC 4A ──
@@ -1585,262 +1506,65 @@ export default function TripWizard() {
     setEditCostInput(String(currentCost));
   };
 
-  const calendarInitialEvents: CalendarEventItem[] = useMemo(() => {
-    const assigned = cartItems.filter(it => it.day_number && it.day_number > 0);
-    if (assigned.length > 0) {
-      return assigned.map((it) => ({
-        id: `ev-${it.place.id}`,
-        placeId: it.place.id,
-        title: it.place.name,
-        category: it.place.category,
-        address: it.place.address,
-        lat: it.place.lat,
-        lng: it.place.lng,
-        cost: it.custom_cost,
-        dayNumber: it.day_number,
-        startHour: it.startHour !== undefined ? it.startHour : 8,
-        startMinute: it.startMinute || 0,
-        durationMinutes: it.durationMinutes || 90,
-        partner_id: (it.place as any).partner_id,
-        is_partner: (it.place as any).is_partner,
-        is_pro_partner: (it.place as any).is_pro_partner,
-        pro_badge: (it.place as any).pro_badge,
-        i18n: (it.place as any).i18n,
-        location_verified: (it.place as any).location_verified,
-        coordinate_source: (it.place as any).coordinate_source,
-        opening_hours: (it.place as any).opening_hours,
-        original_price: (it.place as any).original_price,
-      }));
-    }
-    // MỚI VÀO CHƯA SẮP XẾP GÌ: Lịch trình ban đầu PHẢI HOÀN TOÀN TRỐNG!
-    return [];
-  }, [cartItems]);
-
-  const calendarStandbyPlaces: StandbyPlaceItem[] = useMemo(() => {
-    // Chỉ đưa vào Giỏ chờ những địa điểm người dùng ĐÃ TỰ TAY CHỌN VÀO GIỎ HÀNG (cartItems) và chưa được xếp giờ
-    return cartItems
-      .filter(it => !it.day_number || it.day_number <= 0)
-      .map(it => ({
-        id: it.place.id,
-        name: it.place.name,
-        category: it.place.category,
-        address: it.place.address,
-        lat: it.place.lat,
-        lng: it.place.lng,
-        cost: it.custom_cost,
-        suggestedDuration: it.durationMinutes || 90,
-        partner_id: (it.place as any).partner_id,
-        is_partner: (it.place as any).is_partner,
-        is_pro_partner: (it.place as any).is_pro_partner,
-        pro_badge: (it.place as any).pro_badge,
-        i18n: (it.place as any).i18n,
-        location_verified: (it.place as any).location_verified,
-        coordinate_source: (it.place as any).coordinate_source,
-        opening_hours: (it.place as any).opening_hours,
-        original_price: (it.place as any).original_price,
-      }));
-  }, [cartItems]);
-
-  const handleCalendarEventsChange = (updatedEvents: CalendarEventItem[]) => {
-    updateCartItems(prev => {
-      const now = Date.now();
-      const updated = prev.map(item => {
-        const found = updatedEvents.find(e => e.placeId === item.place.id || e.id === `ev-${item.place.id}`);
-        if (found) {
-          const hasChanged = item.day_number !== found.dayNumber ||
-            item.startHour !== found.startHour ||
-            item.startMinute !== found.startMinute ||
-            item.custom_cost !== found.cost ||
-            item.durationMinutes !== found.durationMinutes;
-          return {
-            ...item,
-            day_number: found.dayNumber,
-            custom_cost: found.cost,
-            startHour: found.startHour,
-            startMinute: found.startMinute,
-            durationMinutes: found.durationMinutes,
-            updated_at: hasChanged ? now : (item.updated_at || now),
-          };
-        }
-        return {
-          ...item,
-          day_number: 0,
-          updated_at: item.day_number !== 0 ? now : (item.updated_at || now),
-        };
-      });
-
-      // Nếu có điểm từ Standby thêm vào
-      const pool = pregenPlaces;
-      updatedEvents.forEach(ev => {
-        const already = updated.some(it => it.place.id === ev.placeId || `ev-${it.place.id}` === ev.id);
-        if (!already) {
-          const p = pool.find(place => place.id === ev.placeId);
-          if (p) {
-            updated.push({
-              place: p,
-              pricing_option: 'auto',
-              custom_cost: ev.cost,
-              day_number: ev.dayNumber,
-              startHour: ev.startHour,
-              startMinute: ev.startMinute,
-              durationMinutes: ev.durationMinutes,
-              order_index: updated.length + 1,
-              updated_at: now,
-            });
-          }
-        }
-      });
-
-      // Thành viên khác nhận thay đổi tức thì qua calendar_delta, bản chuẩn qua shared_cart_synced
-      return updated;
-    });
-  };
-
-  const handleProScheduleSubmit = async (mode: 'ai_auto' | 'manual', sourceCartItems?: typeof cartItems) => {
-    setErrorMsg('');
-
-    const itemsToSubmit = sourceCartItems || cartItems;
-    if (!itemsToSubmit.length) {
+  const creatingTripRef = useRef(false);
+  const createTripFromSelectedPlaces = async (mode: 'manual' | 'ai_auto' = 'manual') => {
+    if (!isGroupDraftOwner || creatingTripRef.current) return;
+    const selectedPlaces = cartItemsRef.current;
+    if (!selectedPlaces.length) {
       setErrorMsg('Vui lòng chọn ít nhất một địa điểm trên Live Map.');
       return;
     }
 
-    const formattedPrefs = PREFERENCE_OPTIONS.reduce((acc, pref) => {
-      acc[pref.id] = selectedPrefs.includes(pref.id);
-      return acc;
-    }, {} as Record<string, any>);
-
-    const willUsePro = true;
-    formattedPrefs.is_ai_pro = willUsePro;
-    formattedPrefs.ai_tier = willUsePro ? 'pro' : 'standard';
-    formattedPrefs.use_local_data = willUsePro;
-    formattedPrefs.creation_mode = mode;
-    if (useProWorkspace) {
-      formattedPrefs.use_pro_workspace = true;
-    }
-
-    const fullSpecialRequirements = specialRequirements;
-
+    const tripPreferences = Object.fromEntries(PREFERENCE_OPTIONS.map(pref => [pref.id, selectedPrefs.includes(pref.id)]));
     const parsedStart = parseDate(startDate);
     const parsedEnd = parseDate(endDate);
-    const formattedStartDate = parsedStart ? formatToISODate(parsedStart) : startDate;
-    const formattedEndDate = parsedEnd ? formatToISODate(parsedEnd) : endDate;
-
-    const formattedCartItems = itemsToSubmit.map((it, idx) => ({
-      place: it.place,
-      day_number: it.day_number || 0,
-      order_index: it.order_index || (idx + 1),
-      custom_cost: it.custom_cost,
-      pricing_option: it.pricing_option,
-      startHour: it.startHour,
-      startMinute: it.startMinute,
-      durationMinutes: it.durationMinutes,
-      ...(mode === 'manual' && it.day_number > 0 && it.startHour !== undefined
-        ? getCalendarTimeRange(it.startHour, it.startMinute ?? 0, it.durationMinutes ?? 90)
+    const cart = selectedPlaces.map((item, index) => ({
+      ...item,
+      order_index: item.order_index || index + 1,
+      ...(item.day_number > 0 && item.startHour !== undefined
+        ? getCalendarTimeRange(item.startHour, item.startMinute ?? 0, item.durationMinutes ?? 90)
         : {}),
     }));
 
-    if (mode === 'ai_auto') {
-      setLoading(true);
-      setLoadingStage(0);
-
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      const stageInterval = setInterval(() => {
-        setLoadingStage(prev => {
-          if (prev < LOADING_STAGES.length - 1) return prev + 1;
-          clearInterval(stageInterval);
-          return prev;
-        });
-      }, 1800);
-
-      try {
-        const res = await api.post('/trips', {
-          title: title || `Du hí ${destinationCity}`,
-          destination_city: destinationCity,
-          start_date: formattedStartDate,
-          end_date: formattedEndDate,
-          budget_total: budgetTotal,
-          budget_breakdown: budgetBreakdown,
-          traveler_count: travelerCount,
-          traveler_type: travelerType,
-          preferences: formattedPrefs,
-          health_conditions: healthConditions,
-          special_requirements: fullSpecialRequirements,
-          is_ai_pro: willUsePro,
-          use_pro_workspace: Boolean(useProWorkspace),
-          creation_mode: 'ai_auto',
-          cart_items: formattedCartItems,
-          ...(draftTripId ? { draft_id: draftTripId } : {}),
-        }, { signal: controller.signal, timeout: 120000 });
-        clearInterval(stageInterval);
-        const targetTripId = res.data?.id || draftTripId;
-        if (typeof targetTripId !== 'string' || !targetTripId.trim()) {
-          throw new Error('Máy chủ chưa trả mã chuyến đi. Vui lòng kiểm tra danh sách chuyến đi trước khi thử tạo lại.');
-        }
-        await clearCache('trips');
-        if (draftTripId && targetTripId) {
-          await broadcastTripFinalized(targetTripId);
-        }
-        const granted = await requestNotificationPermission();
-        if (granted && targetTripId) {
-          await scheduleTripReminder(
-            targetTripId,
-            title || `Du hí ${destinationCity}`,
-            startDate,
-          );
-        }
-        router.replace(APP_ROUTES.TRIP_DETAIL(targetTripId) as any);
-      } catch (err: any) {
-        clearInterval(stageInterval);
-        setLoading(false);
-        if (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED') return;
-        if (err.response?.status === 403 || err.response?.data?.code === 'requires_premium') {
-          setShowPremiumModal(true);
-        }
-        setErrorMsg(parseErrorMessage(err, 'Có lỗi xảy ra khi tạo chuyến đi'));
-      }
-    } else {
-      // mode === 'manual': Không gọi AI, tạo ngay chuyến đi và đưa các địa điểm vào ngày 1 để khách tự sắp xếp, chuyển ngay sang trang chi tiết chuyến đi.
-      setLoading(true);
-      setLoadingStage(4);
-      try {
-        const res = await api.post('/trips', {
-          title: title || `Du hí ${destinationCity} (Tự sắp xếp)`,
-          destination_city: destinationCity,
-          start_date: formattedStartDate,
-          end_date: formattedEndDate,
-          budget_total: budgetTotal,
-          budget_breakdown: budgetBreakdown,
-          traveler_count: travelerCount,
-          traveler_type: travelerType,
-          preferences: formattedPrefs,
-          health_conditions: healthConditions,
-          special_requirements: fullSpecialRequirements,
-          creation_mode: 'manual',
-          is_finalizing: true,
-          is_ai_pro: willUsePro,
-          use_pro_workspace: Boolean(useProWorkspace),
-          cart_items: formattedCartItems,
-          ...(draftTripId ? { draft_id: draftTripId } : {}),
-        }, { timeout: 120000 });
-        const targetTripId = res.data?.id || draftTripId;
-        if (typeof targetTripId !== 'string' || !targetTripId.trim()) {
-          throw new Error('Máy chủ chưa trả mã chuyến đi. Vui lòng kiểm tra danh sách chuyến đi trước khi thử tạo lại.');
-        }
-        await clearCache('trips');
-        if (draftTripId && targetTripId) {
-          await broadcastTripFinalized(targetTripId);
-        }
-        router.replace(APP_ROUTES.TRIP_DETAIL(targetTripId) as any);
-      } catch (err: any) {
-        setLoading(false);
-        if (err.response?.status === 403 || err.response?.data?.code === 'requires_premium') {
-          setShowPremiumModal(true);
-        }
-        setErrorMsg(parseErrorMessage(err, 'Có lỗi xảy ra khi tạo chuyến đi thủ công'));
-      }
+    creatingTripRef.current = true;
+    setErrorMsg('');
+    setLoading(true);
+    setLoadingStage(mode === 'manual' ? 4 : 0);
+    const progress = mode === 'ai_auto'
+      ? setInterval(() => setLoadingStage(stage => Math.min(stage + 1, LOADING_STAGES.length - 1)), 1800)
+      : undefined;
+    try {
+      const { data } = await api.post('/trips', {
+        title: title || 'Du hí ' + destinationCity,
+        destination_city: destinationCity,
+        start_date: parsedStart ? formatToISODate(parsedStart) : startDate,
+        end_date: parsedEnd ? formatToISODate(parsedEnd) : endDate,
+        budget_total: budgetTotal,
+        budget_breakdown: budgetBreakdown,
+        traveler_count: travelerCount,
+        traveler_type: travelerType,
+        preferences: { ...tripPreferences, is_ai_pro: true, ai_tier: 'pro', use_local_data: true, use_pro_workspace: true },
+        health_conditions: healthConditions,
+        special_requirements: specialRequirements,
+        creation_mode: mode,
+        is_finalizing: true,
+        ...(mode === 'manual' && { keep_unscheduled_places: true }),
+        is_ai_pro: true,
+        use_pro_workspace: true,
+        cart_items: cart,
+        ...(draftTripId ? { draft_id: draftTripId } : {}),
+      }, { timeout: 120000 });
+      if (!data?.id) throw new Error('Máy chủ chưa trả mã chuyến đi.');
+      await clearCache('trips');
+      if (draftTripId) await broadcastTripFinalized(data.id).catch(() => {});
+      router.replace(APP_ROUTES.TRIP_DETAIL(data.id) as any);
+    } catch (err: any) {
+      if (err.response?.data?.requires_premium || err.response?.data?.code === 'requires_premium') setShowPremiumModal(true);
+      setErrorMsg(parseErrorMessage(err, 'Chưa tạo được chuyến đi. Vui lòng thử lại.'));
+    } finally {
+      if (progress) clearInterval(progress);
+      creatingTripRef.current = false;
+      setLoading(false);
     }
   };
 
@@ -1985,7 +1709,7 @@ export default function TripWizard() {
     mainScrollViewRef.current?.scrollTo({ y: 0, animated: false });
   };
 
-  if (loading) return <LoadingScreen stage={loadingStage} onCancel={handleCancelLoading} />;
+  if (loading) return <LoadingScreen stage={loadingStage} />;
 
   return (
     <KeyboardAvoidingView
@@ -2306,7 +2030,7 @@ export default function TripWizard() {
                           Đang phân tích ngân sách {new Intl.NumberFormat('vi-VN').format(budgetTotal)} đ và sở thích "{selectedPrefs.join(', ') || 'ẩm thực, trải nghiệm'}" tại {destinationCity} để gợi ý các địa điểm chất lượng cao, tọa độ chuẩn xác.
                         </Text>
                       </View>
-                    ) : workspaceStage === 'collecting' ? (
+                    ) : (
                       /* BƯỚC 4A: GỢI Ý ĐỊA ĐIỂM TỪ AI ĐỂ NGƯỜI DÙNG TỰ CHỌN VÀO GIỎ */
                       <View className="gap-5">
                         {/* Header giải thích */}
@@ -2793,62 +2517,7 @@ export default function TripWizard() {
                         {/* Spacer đệm để địa điểm cuối cùng không bị che khuất */}
                         <View style={{ height: 110 }} />
                       </View>
-                    ) : (
-                      /* BƯỚC 4B: KHÔNG GIAN LẬP LỊCH TRỰC QUAN & BẢN ĐỒ VIVU */
-                      <View className="w-full gap-3">
-                        <View className="flex-row items-center justify-between p-3 rounded-2xl bg-white border border-brand-line/40 shadow-sm">
-                          <View className="flex-row items-center gap-2">
-                            <View className="w-8 h-8 rounded-lg bg-brand-primary items-center justify-center">
-                              <Calendar size={16} color="#FFFFFF" />
-                            </View>
-                            <View>
-                              <Text className="text-xs font-extrabold text-brand-text">
-                                Không gian Lập lịch ViVu ({cartItems.length} địa điểm trong giỏ)
-                              </Text>
-                            </View>
-                          </View>
 
-                          <Pressable
-                            testID="btn-back-to-pick-places"
-                            onPress={handleBackToCollecting}
-                            className="px-3.5 py-1.5 rounded-xl bg-brand-bgAlt border border-brand-line/50 flex-row items-center gap-1.5 active:opacity-80"
-                          >
-                            <Plus size={13} color={BRAND_COLORS.primary} />
-                            <Text className="text-xs font-bold text-brand-primary">← Chọn thêm / bớt địa điểm vào giỏ</Text>
-                          </Pressable>
-                        </View>
-
-                        {isGroupDraftOwner && cartItems.length > 0 && (
-                          <Pressable testID="btn-generate-from-cart" accessibilityRole="button"
-                            onPress={() => { void handleProScheduleSubmit('ai_auto'); }}
-                            className="self-start px-4 py-2.5 rounded-xl bg-brand-primary flex-row items-center gap-2">
-                            <Sparkles size={15} color="#FFFFFF" />
-                            <Text className="text-sm font-bold text-white">AI xếp lịch từ giỏ ({cartItems.length} điểm)</Text>
-                          </Pressable>
-                        )}
-                        {isGroupDraftOwner && cartItems.length > 0 && (
-                          <Pressable testID="btn-open-trip-to-schedule" accessibilityRole="button"
-                            onPress={() => { void handleProScheduleSubmit('manual', cartItemsRef.current); }}
-                            className="self-start px-4 py-2.5 rounded-xl bg-brand-surface border border-brand-line">
-                            <Text className="text-sm font-bold text-brand-primary">Mở lịch trình để tự xếp</Text>
-                          </Pressable>
-                        )}
-                        <GoogleCalendarWorkspace
-                          cityName={destinationCity}
-                          travelerCount={travelerCount}
-                          totalBudget={budgetTotal}
-                          budgetBreakdown={budgetBreakdown}
-                          daysCount={daysCount}
-                          initialEvents={calendarInitialEvents}
-                          standbyPlaces={calendarStandbyPlaces}
-                          onEventsChange={handleCalendarEventsChange}
-                          onEventDelta={handleEventDelta}
-                          externalDelta={externalDelta}
-                          onBackToCollecting={handleBackToCollecting}
-                          readOnly={false}
-                          isOwner={isGroupDraftOwner}
-                        />
-                      </View>
                     )
                   ) : (
                     <View className="gap-3">
@@ -2907,7 +2576,7 @@ export default function TripWizard() {
       )}
 
       {/* Sticky Bottom Cart Bar (Thanh cố định ghim ở đáy màn hình, ngoài Reveal để không bị trôi) */}
-      {step === 4 && useProWorkspace && workspaceStage === 'collecting' && cartItems.length > 0 && (
+      {step === 4 && useProWorkspace && cartItems.length > 0 && (
         <View
           onMoveShouldSetResponder={(e) => cartTouchStartY.current - e.nativeEvent.pageY > 20}
           onResponderRelease={(e) => {
@@ -3029,7 +2698,7 @@ export default function TripWizard() {
                     textAlign: windowWidth < 640 ? 'left' : 'right',
                   }}
                 >
-                  ℹ️ Bạn đang tham gia nhóm chọn giỏ hàng. Chỉ trưởng nhóm mới có quyền chốt danh sách và chuyển sang bước xếp lịch trình.
+                  ℹ️ Bạn đang tham gia nhóm chọn giỏ hàng. Trưởng nhóm sẽ chốt danh sách và mở lịch cho cả nhóm.
                 </Text>
                 <View
                   testID="btn-open-calendar-member-disabled"
@@ -3055,7 +2724,7 @@ export default function TripWizard() {
               <Pressable
                 testID="btn-open-calendar-from-cart"
                 disabled={cartItems.length === 0}
-                onPress={handleCaptainAdvanceToScheduling}
+                onPress={() => void createTripFromSelectedPlaces()}
                 style={{
                   backgroundColor: cartItems.length === 0 ? '#CBD5E1' : BRAND_COLORS.primary,
                   paddingVertical: 12,
@@ -3075,7 +2744,7 @@ export default function TripWizard() {
               >
                 <Calendar size={16} color="#FFFFFF" />
                 <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF', textAlign: 'center' }}>
-                  🚀 Chốt danh sách & Xếp lịch ({cartItems.length} điểm) →
+                  🚀 Tạo chuyến & mở lịch ({cartItems.length} điểm) →
                 </Text>
               </Pressable>
             )}
@@ -3287,37 +2956,47 @@ export default function TripWizard() {
                   }}
                 >
                   <Text style={{ fontSize: 11.5, color: '#64748B', fontStyle: 'italic', textAlign: 'center' }}>
-                    ℹ️ Bạn đang tham gia nhóm. Trưởng nhóm sẽ chốt danh sách và chuyển sang xếp lịch trình.
+                    ℹ️ Bạn đang tham gia nhóm. Trưởng nhóm sẽ mở lịch cho cả nhóm.
                   </Text>
                 </View>
               ) : (
-                <Pressable
-                  testID="btn-confirm-cart-from-sheet"
-                  onPress={() => {
-                    setIsCartSheetOpen(false);
-                    handleCaptainAdvanceToScheduling();
-                  }}
-                  style={{
-                    backgroundColor: BRAND_COLORS.primary,
-                    paddingVertical: 13,
-                    paddingHorizontal: 16,
-                    borderRadius: 14,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
-                    shadowColor: '#000',
-                    shadowOffset: { width: 0, height: 2 },
-                    shadowOpacity: 0.15,
-                    shadowRadius: 4,
-                    elevation: 3,
-                  }}
-                >
-                  <Calendar size={16} color="#FFFFFF" />
-                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>
-                    🚀 Chốt danh sách & Xếp lịch ({cartItems.length} điểm) →
-                  </Text>
-                </Pressable>
+                <>
+                  <Pressable accessibilityRole="button" testID="btn-generate-from-cart"
+                    onPress={() => {
+                      setIsCartSheetOpen(false);
+                      void createTripFromSelectedPlaces('ai_auto');
+                    }}
+                    className="rounded-xl border border-brand-line bg-brand-surface px-4 py-3">
+                    <Text className="text-center text-sm font-bold text-brand-primary">AI xếp lịch</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="btn-confirm-cart-from-sheet"
+                    onPress={() => {
+                      setIsCartSheetOpen(false);
+                      void createTripFromSelectedPlaces();
+                    }}
+                    style={{
+                      backgroundColor: BRAND_COLORS.primary,
+                      paddingVertical: 13,
+                      paddingHorizontal: 16,
+                      borderRadius: 14,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      shadowColor: '#000',
+                      shadowOffset: { width: 0, height: 2 },
+                      shadowOpacity: 0.15,
+                      shadowRadius: 4,
+                      elevation: 3,
+                    }}
+                  >
+                    <Calendar size={16} color="#FFFFFF" />
+                    <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>
+                      🚀 Tạo chuyến & mở lịch ({cartItems.length} điểm) →
+                    </Text>
+                  </Pressable>
+                </>
               )}
             </View>
           </View>

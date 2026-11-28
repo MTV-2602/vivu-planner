@@ -24,6 +24,7 @@ export interface AreaChartProps {
   seriesName?: string;
   secondarySeriesName?: string;
   showSecondary?: boolean;
+  sharedScale?: boolean;
   formatValue?: (val: number) => string;
   formatSecondaryValue?: (val: number) => string;
   color?: string;
@@ -37,6 +38,7 @@ export default function AreaChart({
   seriesName = 'Doanh thu',
   secondarySeriesName,
   showSecondary = false,
+  sharedScale = false,
   formatValue = formatCompactVND,
   formatSecondaryValue = formatCompactNumber,
   color = BRAND_COLORS.primary,
@@ -78,10 +80,11 @@ export default function AreaChart({
       };
     }
 
-    const maxVal = Math.max(...data.map((d) => d.value), 10);
-    const maxSec = showSecondary
+    let maxVal = Math.max(...data.map((d) => d.value), 10);
+    let maxSec = showSecondary
       ? Math.max(...data.map((d) => d.secondaryValue || 0), 10)
       : 0;
+    if (showSecondary && sharedScale) maxVal = maxSec = Math.max(maxVal, maxSec);
 
     const count = data.length;
     const stepX = count > 1 ? chartWidth / (count - 1) : 0;
@@ -138,7 +141,7 @@ export default function AreaChart({
       yGridTicks: yGrid,
       xTicks: ticks,
     };
-  }, [data, chartWidth, chartHeight, showSecondary, padLeft, padTop]);
+  }, [data, chartWidth, chartHeight, showSecondary, sharedScale, padLeft, padTop]);
 
   // Construct smooth bezier curve path
   const makeSmoothPath = (pts: { x: number; y: number }[]) => {

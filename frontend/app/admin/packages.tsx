@@ -68,7 +68,7 @@ export default function AdminPackagesPage() {
 
   // Form modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [packageType, setPackageType] = useState<'per_turn' | 'duration'>('per_turn');
+  const [packageType, setPackageType] = useState<'per_turn' | 'duration' | 'family'>('per_turn');
   const [formData, setFormData] = useState<PlanFormData>(INITIAL_FORM);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
@@ -100,7 +100,7 @@ export default function AdminPackagesPage() {
 
   const handleOpenEdit = (plan: AdminPlanItem) => {
     const isDuration = Number(plan.duration_days) > 0;
-    setPackageType(isDuration ? 'duration' : 'per_turn');
+    setPackageType(plan.is_unlimited ? 'family' : isDuration ? 'duration' : 'per_turn');
     setFormData({
       id: plan.id,
       label: plan.label,
@@ -126,6 +126,7 @@ export default function AdminPackagesPage() {
           amount: plan.amount,
           original_amount: plan.original_amount,
           features: plan.features,
+          is_unlimited: plan.is_unlimited,
           quota_total_grant: plan.quota_total_grant,
           duration_days: plan.duration_days,
           description: plan.description,
@@ -168,13 +169,13 @@ export default function AdminPackagesPage() {
     }
 
     const quotaNum = Number(formData.quota_total_grant);
-    if (isNaN(quotaNum) || !Number.isInteger(quotaNum) || quotaNum < 1) {
+    if (packageType !== 'family' && (!Number.isInteger(quotaNum) || quotaNum < 1)) {
       errors.quota_total_grant = 'Số lượt cấp phải là số nguyên tối thiểu là 1';
     }
 
-    if (packageType === 'duration') {
+    if (packageType !== 'per_turn') {
       const durationNum = Number(formData.duration_days);
-      if (isNaN(durationNum) || !Number.isInteger(durationNum) || durationNum < 1) {
+      if (!Number.isInteger(durationNum) || durationNum < 1 || durationNum > (packageType === 'family' ? 3650 : 36500)) {
         errors.duration_days = 'Gói theo thời hạn yêu cầu số ngày >= 1';
       }
     }
@@ -197,7 +198,8 @@ export default function AdminPackagesPage() {
       amount: Number(formData.saleAmount || formData.amount),
       original_amount: formData.saleAmount ? Number(formData.amount) : null,
       features: plans?.find(plan => plan.id === formData.id)?.features,
-      quota_total_grant: Number(formData.quota_total_grant),
+      quota_total_grant: packageType === 'family' ? 0 : Number(formData.quota_total_grant),
+      is_unlimited: packageType === 'family',
       duration_days: packageType === 'per_turn' ? 0 : Number(formData.duration_days),
       sort_order: Number(formData.sort_order),
       description: formData.description.trim(),
@@ -265,12 +267,13 @@ export default function AdminPackagesPage() {
   const hiddenPlans = allPlans.filter((p) => !p.is_active);
 
   // Live preview description for form modal
-  const previewQuota = Number(formData.quota_total_grant) || 1;
+  const previewQuota = packageType === 'family' ? 0 : Number(formData.quota_total_grant) || 1;
   const previewDays = packageType === 'per_turn' ? 0 : (Number(formData.duration_days) || 0);
   const previewAmount = Number(formData.saleAmount || formData.amount) || 0;
   const previewDescription = describePlan({
     quota_total_grant: previewQuota,
     duration_days: previewDays,
+    is_unlimited: packageType === 'family',
   });
 
   return (
@@ -447,8 +450,8 @@ export default function AdminPackagesPage() {
           </Field>
 
           {/* Lựa chọn loại gói cước */}
-          {formData.id === 'annual_family' ? (
-            <Text className="text-sm text-brand-textSoft">Pro không giới hạn trong 1 năm cho chủ nhóm và tối đa 3 thành viên.</Text>
+          {formData.id ? (
+            <Text className="text-sm text-brand-textSoft">{packageType === 'family' ? 'Gia Đình · Pro không giới hạn cho chủ nhóm và tối đa 3 thành viên' : packageType === 'duration' ? 'Pro theo thời hạn' : 'Pro theo lượt'}</Text>
           ) : (
             <Field label="Loại gói cước" required hint="Chọn quy cách tính hạn cho gói">
               <View className="flex-row gap-2">
@@ -501,6 +504,11 @@ export default function AdminPackagesPage() {
                     👑 Gói theo thời hạn (Ngày & Lượt)
                   </Text>
                 </Pressable>
+                <Pressable accessibilityRole="button"
+                  onPress={() => { setPackageType('family'); setFormData(prev => ({ ...prev, duration_days: '365' })); }}
+                  className={'flex-1 p-3 rounded-xl border items-center justify-center ' + (packageType === 'family' ? 'border-brand-primary bg-brand-primary/10' : 'border-slate-200')}>
+                  <Text className="text-xs font-bold text-brand-primary">Gia Đình · Không giới hạn</Text>
+                </Pressable>
               </View>
             </Field>
           )}
@@ -537,7 +545,7 @@ export default function AdminPackagesPage() {
                 placeholder="1"
               />
             </Field>
-            {formData.id !== 'annual_family' && <>
+            {packageType !== 'family' && (
               <Field label="Số lượt Pro cấp" error={formErrors.quota_total_grant} required hint="Tối thiểu 1 lượt">
                 <Input
                   keyboardType="numeric"
@@ -552,7 +560,8 @@ export default function AdminPackagesPage() {
                 />
               </Field>
 
-              {packageType === 'duration' ? (
+            )}
+              {packageType !== 'per_turn' ? (
                 <Field label="Thời hạn sử dụng (ngày)" error={formErrors.duration_days} required hint="Nhập số ngày hiệu lực (tối thiểu 1 ngày)">
                   <Input
                     keyboardType="numeric"
@@ -575,7 +584,6 @@ export default function AdminPackagesPage() {
                   </View>
                 </Field>
               )}
-            </>}
           </View>
 
           {/* Mô tả gói */}

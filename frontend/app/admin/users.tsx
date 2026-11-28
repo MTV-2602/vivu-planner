@@ -17,6 +17,7 @@ import {
 } from 'lucide-react-native';
 import { BRAND_COLORS, UserRole } from '../../constants';
 import { useAuth } from '../../hooks/useAuth';
+import AdminActivityTrend from '../../components/admin/AdminActivityTrend';
 import {
   PageHeader,
   Card,
@@ -493,6 +494,8 @@ export default function AdminUsersPage() {
           />
         </View>
       </View>
+
+      <AdminActivityTrend metric="newUsers" />
 
       {/* 3. Main Card with Search, Filters, DataTable & Pagination */}
       <Card padding="none">

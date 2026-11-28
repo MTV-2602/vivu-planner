@@ -262,25 +262,50 @@ describe('Three wallet API isolation', () => {
     } finally { supabaseAdmin.from = originals.from; supabaseAdmin.rpc = originals.rpc; supabaseAdmin.channel = originals.channel; }
   });
 
-  it('settles the original timed duration after the current plan changes to permanent', async () => {
+  it('settles individual orders through the atomic routine using the stored order identity', async () => {
     const originals = { from: supabaseAdmin.from, rpc: supabaseAdmin.rpc, channel: supabaseAdmin.channel };
     const order = { id: 'VIVU123', user_id: 'user', method: 'admin', plan: 'dynamic-plan', amount: 49000, quota_granted: 10, duration_days_granted: 30, status: 'pending' };
-    const grants: any[] = [];
+    const calls: any[] = [];
     try {
-      (supabaseAdmin as any).channel = () => ({ send: async () => ({}) });
-      (supabaseAdmin as any).rpc = async (name: string, args: any) => { grants.push({ name, args }); return { data: null, error: null }; };
+      (supabaseAdmin as any).channel = () => ({ httpSend: async () => ({ success: true }) });
+      (supabaseAdmin as any).rpc = async (name: string, args: any) => { calls.push({ name, args }); return { data: true, error: null }; };
       (supabaseAdmin as any).from = (table: string) => {
-        let patch: any = null;
-        const query: any = {
-          update: (value: any) => { patch = value; return query; }, eq: () => query, in: () => query, or: () => query, select: () => query,
-          maybeSingle: async () => ({ data: table === 'payment_orders' ? order : { id: order.plan, duration_days: 0, quota_total_grant: 3 }, error: null }),
-          then: (resolve: any) => resolve({ data: patch ? [{ ...order, ...patch }] : [], error: null }),
-        };
+        assert.equal(table, 'payment_orders');
+        const query = { select: () => query, or: () => query, maybeSingle: async () => ({ data: order, error: null }) };
         return query;
       };
       const result = await activateOrderById('VIVU123', { force: true, source: 'admin' });
       assert.equal(result.activated, true);
-      assert.deepEqual(grants, [{ name: 'grant_plan_credits', args: { p_user_id: 'user', p_credits: 10, p_duration_days: 30 } }]);
+      assert.deepEqual(calls, [{ name: 'settle_individual_pro_order', args: { p_order_id: 'VIVU123', p_user_id: 'user' } }]);
+    } finally { supabaseAdmin.from = originals.from; supabaseAdmin.rpc = originals.rpc; supabaseAdmin.channel = originals.channel; }
+  });
+
+  it('recovers a completed family order only after verified payment matches and skips a recorded purchase', async () => {
+    const originals = { from: supabaseAdmin.from, rpc: supabaseAdmin.rpc, channel: supabaseAdmin.channel };
+    const order = { id: 'VIVU789', user_id: 'user', method: 'payos', plan: 'annual_family', amount: 210000, status: 'completed' };
+    let hasPurchase = false;
+    const calls: any[] = [];
+    try {
+      (supabaseAdmin as any).channel = () => ({ httpSend: async () => ({ success: true }) });
+      (supabaseAdmin as any).rpc = async (name: string, args: any) => {
+        calls.push({ name, args });
+        hasPurchase = true;
+        return { data: true, error: null };
+      };
+      (supabaseAdmin as any).from = (table: string) => {
+        const query = { select: () => query, or: () => query, eq: () => query, maybeSingle: async () => ({
+          data: table === 'payment_orders' ? order : hasPurchase ? { order_id: order.id } : null, error: null,
+        }) };
+        return query;
+      };
+      const mismatch = await activateOrderById(order.id, { source: 'gateway', gatewayPaid: true, confirmedAmount: 19000 });
+      assert.equal(mismatch.reason, 'amount_mismatch');
+      assert.deepEqual(calls, []);
+      const repair = await activateOrderById(order.id, { source: 'gateway', gatewayPaid: true, confirmedAmount: 210000 });
+      assert.equal(repair.activated, true);
+      assert.deepEqual(calls, [{ name: 'activate_annual_pro_order', args: { p_order_id: order.id, p_user_id: order.user_id } }]);
+      assert.equal((await activateOrderById(order.id)).reason, 'already_completed');
+      assert.equal(calls.length, 1);
     } finally { supabaseAdmin.from = originals.from; supabaseAdmin.rpc = originals.rpc; supabaseAdmin.channel = originals.channel; }
   });
 });

@@ -48,8 +48,11 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
   const { width } = useWindowDimensions();
   const [activeTab, setActiveTab] = useState<'upgrade' | 'history'>('upgrade');
   const [selectedPlan, setSelectedPlan] = useState<string>('');
+  const [replacePersonal, setReplacePersonal] = useState(false);
+  const [replacementRequired, setReplacementRequired] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'payos' | 'momo'>('payos');
   const [loading, setLoading] = useState(false);
+  const [checkingOrder, setCheckingOrder] = useState(false);
   const [orderData, setOrderData] = useState<any>(null);
   const [activated, setActivated] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -102,8 +105,8 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
   });
 
   const plans = useMemo<PricingPlan[]>(() => {
-    return normalizePlans(rawPlansData).filter((p) => p.is_active !== false);
-  }, [rawPlansData]);
+    return normalizePlans(rawPlansData).filter(p => p.is_active !== false && (!statusData?.annualUntil || (statusData.familyRole !== 'member' && p.is_unlimited)));
+  }, [rawPlansData, statusData?.annualUntil, statusData?.familyRole]);
 
   // Dọn timer copy khi unmount
   useEffect(() => {
@@ -118,17 +121,21 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
 
   // Tự động chọn plan đầu tiên nếu chưa chọn hoặc plan đang chọn không tồn tại trong danh sách
   useEffect(() => {
-    if (plans.length > 0) {
-      if (!selectedPlan || !plans.some((p) => p.id === selectedPlan)) {
-        if (!preferredPlanId) setSelectedPlan(plans[0].id);
-      }
-    }
+    if (plans.some(plan => plan.id === selectedPlan)) return;
+    const fallback = preferredPlanId ? plans.find(plan => plan.is_unlimited) : plans[0];
+    if (fallback) setSelectedPlan(fallback.id);
   }, [plans, selectedPlan, preferredPlanId]);
 
   const selectedPlanObj = useMemo<PricingPlan | null>(() => {
     if (!plans.length) return null;
     return plans.find((p) => p.id === selectedPlan) || (preferredPlanId ? null : plans[0]) || null;
   }, [plans, selectedPlan, preferredPlanId]);
+
+  const needsReplacement = Boolean(selectedPlanObj?.is_unlimited && (statusData?.hasIndividualPro || replacementRequired));
+  useEffect(() => {
+    setReplacePersonal(false);
+    setReplacementRequired(false);
+  }, [visible, selectedPlan]);
 
   // Lắng nghe server broadcast plans_updated trên topic pricing_realtime (qua realtime hub dùng chung)
   useRealtimeChannel(visible ? 'pricing_realtime' : null, {
@@ -256,7 +263,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
   );
 
   const handleCreateOrder = async () => {
-    if (!selectedPlanObj) return;
+    if (!selectedPlanObj || (needsReplacement && !replacePersonal)) return;
     setLoading(true);
     setOrderData(null);
     setErrorMessage('');
@@ -271,9 +278,11 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
       const { data } = await api.post('/payment/create-order', {
         method: paymentMethod,
         plan: selectedPlanObj.id,
+        replacePersonal,
       });
       setOrderData(data);
     } catch (err: any) {
+      if (err.response?.data?.code === 'CONFIRM_REPLACE_PERSONAL') setReplacementRequired(true);
       const msg = parseErrorMessage(err, 'Không thể tạo đơn thanh toán');
       setErrorMessage(msg);
     } finally {
@@ -281,20 +290,23 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
     }
   };
 
-  const handleCancelOrder = async () => {
-    const targetCode = orderData?.orderId || orderData?.orderCode;
-    if (targetCode) {
-      try {
-        await api.post('/payment/cancel-order', {
-          orderId: orderData?.orderId,
-          orderCode: orderData?.orderCode,
-        });
-      } catch (err: any) {
-        console.warn('[PremiumModal] cancel-order error:', err.response?.data?.error || err.message);
+  const handleCancelOrder = async (orderId: string) => {
+    if (!orderId || checkingOrder) return;
+    setCheckingOrder(true);
+    try {
+      const { data } = await api.post('/payment/cancel-order', { orderId });
+      if (data.activated) {
+        setActivated(true);
+        void invalidateStatus();
       }
+      setOrderData(null);
+      setErrorMessage('');
+    } catch (err) {
+      setErrorMessage(parseErrorMessage(err, 'Chưa hủy được đơn thanh toán.'));
+    } finally {
+      setCheckingOrder(false);
+      void refetchHistory();
     }
-    setOrderData(null);
-    setErrorMessage('');
   };
 
   const isCurrentPremium = !!statusData?.isPremium;
@@ -483,6 +495,12 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
 
           {/* Body Content */}
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: width < 640 ? 14 : 24, gap: 18 }}>
+            {errorMessage ? (
+              <View style={{ backgroundColor: '#FEF2F2', padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#FECACA', flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                <AlertTriangle size={18} color="#DC2626" />
+                <Text accessibilityRole="alert" style={{ fontSize: 13, color: '#991B1B', fontWeight: '600', flex: 1 }}>{errorMessage}</Text>
+              </View>
+            ) : null}
 
             {/* TAB 1: NÂNG CẤP GÓI */}
             {activeTab === 'upgrade' && (
@@ -561,7 +579,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                           </Text>
                         </View>
                       </View>
-                      <Pressable onPress={handleCancelOrder} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#E2E8F0' }}>
+                      <Pressable disabled={checkingOrder} onPress={() => void handleCancelOrder(orderData.orderId || orderData.orderCode)} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#E2E8F0' }}>
                         <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569' }}>Hủy / Đổi gói</Text>
                       </Pressable>
                     </View>
@@ -706,14 +724,6 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                   </View>
                 ) : (
                   <>
-                    {/* Báo lỗi nếu có */}
-                    {errorMessage ? (
-                      <View style={{ backgroundColor: '#FEF2F2', padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#FECACA', flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                        <AlertTriangle size={18} color="#DC2626" />
-                        <Text style={{ fontSize: 13, color: '#991B1B', fontWeight: '600', flex: 1 }}>{typeof errorMessage === 'string' ? errorMessage : (typeof (errorMessage as any)?.message === 'string' ? (errorMessage as any).message : '')}</Text>
-                      </View>
-                    ) : null}
-
                     {/* Danh sách các gói (Render động từ API plans) */}
                     <View style={{ gap: 12 }}>
                       <Text style={{ fontSize: 13, fontWeight: '800', color: '#1B3A2D', textTransform: 'uppercase', letterSpacing: 0.5 }}>
@@ -741,7 +751,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                             const isSelected = selectedPlan === plan.id;
                             const isDuration = (plan.duration_days ?? 0) > 0;
                             const badge = plan.is_unlimited ? '👑 GIA ĐÌNH' : isDuration ? '👑 THEO THỜI HẠN' : '⚡ THEO LƯỢT';
-                            const durationLabel = plan.is_unlimited ? 'Có hạn 1 năm' : isDuration
+                            const durationLabel = isDuration
                               ? `Có hạn ${plan.duration_days} ngày`
                               : 'Không giới hạn thời gian';
                             const quotaBenefit = plan.is_unlimited ? 'Lập chuyến Pro không giới hạn' : isDuration
@@ -834,11 +844,23 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                         </View>
                       )}
 
+                      {statusData?.familyRole === 'member' && (
+                        <Text className="text-sm text-brand-textSoft">Bạn đang dùng quyền Gia Đình của trưởng nhóm. Bạn có thể mua khi đã rời nhóm.</Text>
+                      )}
+                      {needsReplacement && (
+                        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: replacePersonal }}
+                          onPress={() => setReplacePersonal(value => !value)}
+                          className="flex-row gap-2 p-3 rounded-xl border border-brand-line">
+                          <Text className="font-bold text-brand-primary">{replacePersonal ? '☑' : '☐'}</Text>
+                          <Text className="flex-1 text-sm text-brand-text">Tôi đồng ý thay thế gói Pro cá nhân và phần lượt còn lại khi gói Gia Đình được kích hoạt.</Text>
+                        </Pressable>
+                      )}
+
                       {/* Chú thích gia hạn chỉ hiện đúng với gói đang chọn */}
                       {selectedPlanObj && (
                         <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: '#F1F5F9' }}>
                           <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic' }}>
-                            💡 {selectedPlanObj.is_unlimited ? 'Gia hạn thêm 1 năm và giữ nhóm hiện tại.' : selectedPlanObj.duration_days > 0
+                            💡 {selectedPlanObj.is_unlimited ? (statusData?.annualUntil ? 'Gia hạn thêm ' + selectedPlanObj.duration_days + ' ngày và giữ nhóm hiện tại.' : 'Lập chuyến Pro không giới hạn cho chủ nhóm và tối đa 3 thành viên.') : selectedPlanObj.duration_days > 0
                               ? `Mua khi còn hạn sẽ cộng dồn lượt và cộng thêm ${selectedPlanObj.duration_days} ngày.`
                               : `Cộng dồn ${selectedPlanObj.quota_total_grant} lượt, không thời hạn.`}
                           </Text>
@@ -891,12 +913,12 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                     {/* Nút thanh toán động theo gói đang chọn */}
                     <Pressable
                       onPress={handleCreateOrder}
-                      disabled={loading || !selectedPlanObj}
+                      disabled={loading || !selectedPlanObj || (needsReplacement && !replacePersonal)}
                       style={{
                         backgroundColor: BRAND_COLORS.primary,
                         paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
                         flexDirection: 'row', gap: 8, shadowColor: BRAND_COLORS.primary, shadowOpacity: 0.25, shadowRadius: 12,
-                        opacity: loading || !selectedPlanObj ? 0.7 : 1,
+                        opacity: loading || !selectedPlanObj || (needsReplacement && !replacePersonal) ? 0.7 : 1,
                       }}
                     >
                       {loading ? (
@@ -985,6 +1007,12 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                             <Text style={{ fontSize: 11, color: '#64748B' }}>
                               Phương thức: {methodLabel} • {createdDateStr}
                             </Text>
+                            {isPending && (
+                              <Pressable accessibilityRole="button" disabled={checkingOrder}
+                                onPress={() => void handleCancelOrder(order.id)}>
+                                <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>Hủy đơn chờ thanh toán</Text>
+                              </Pressable>
+                            )}
                           </View>
                           <Text style={{ fontSize: 15, fontWeight: '900', color: isCompleted ? '#059669' : '#0F172A' }}>
                             {formatVND(order.amount)}
