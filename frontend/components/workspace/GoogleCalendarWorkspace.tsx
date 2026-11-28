@@ -1,3 +1,4 @@
+import { formatPlaceCost, formatPlacePrice } from '../map/PlacePopup';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { View, Text, Pressable, Platform, ScrollView, TextInput, useWindowDimensions, Linking, KeyboardAvoidingView, Modal } from 'react-native';
 
@@ -30,12 +31,9 @@ import {
   DollarSign,
   TrendingUp,
   AlertTriangle,
-  CheckCircle2,
   Sparkles,
   ShoppingBag,
   X,
-  ArrowDown,
-  ArrowUp,
   Car,
   Check,
   RotateCcw,
@@ -47,6 +45,7 @@ import {
 import { BRAND_COLORS } from '../../constants';
 import { api } from '../../lib/api';
 import { useRealtimeChannel, tripTopic } from '../../lib/realtime';
+import { formatCalendarTime, MINUTES_PER_DAY, parseCalendarTime } from '../../lib/calendarTime';
 import { getCityCenterCoords } from '../map/CuratedMap';
 import { getCuratedPlacesForCity } from '../../constants/curatedPlaces';
 
@@ -58,10 +57,10 @@ export interface CalendarEventItem {
   address?: string;
   lat?: number;
   lng?: number;
-  cost: number;
+  cost: number | null;
   dayNumber: number;
-  startHour: number; // 6..23
-  startMinute: number; // 0, 15, 30...
+  startHour: number; // 0..23
+  startMinute: number; // 0..59
   durationMinutes: number; // 60, 90...
   notes?: string;
   partner_id?: string;
@@ -72,7 +71,7 @@ export interface CalendarEventItem {
   location_verified?: boolean;
   coordinate_source?: string;
   opening_hours?: string;
-  original_price?: number;
+  original_price?: number | string | null;
 }
 
 export interface StandbyPlaceItem {
@@ -82,7 +81,7 @@ export interface StandbyPlaceItem {
   address?: string;
   lat?: number;
   lng?: number;
-  cost: number;
+  cost: number | null;
   suggestedDuration?: number;
   partner_id?: string;
   is_partner?: boolean;
@@ -92,7 +91,7 @@ export interface StandbyPlaceItem {
   location_verified?: boolean;
   coordinate_source?: string;
   opening_hours?: string;
-  original_price?: number;
+  original_price?: number | string | null;
 }
 
 export interface ExpenseLogEditHistoryEntry {
@@ -272,7 +271,9 @@ export interface GoogleCalendarWorkspaceProps {
   totalBudget?: number;
   budgetBreakdown?: {
     food?: number;
+    dining?: number;
     hotel?: number;
+    accommodation?: number;
     transport?: number;
     entertainment?: number;
     cafe?: number;
@@ -284,7 +285,6 @@ export interface GoogleCalendarWorkspaceProps {
   standbyPlaces?: StandbyPlaceItem[];
   onEventsChange?: (events: CalendarEventItem[]) => void;
   onStandbyChange?: (standby: StandbyPlaceItem[]) => void;
-  onSave?: (events: CalendarEventItem[], totalCost: number) => void;
   readOnly?: boolean;
   isDetailPage?: boolean;
   isUserPro?: boolean;
@@ -306,7 +306,42 @@ export interface GoogleCalendarWorkspaceProps {
   externalDelta?: CalendarDeltaAction | null;
 }
 
-const HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 06:00 -> 23:00
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const PIXELS_PER_MINUTE = 1.6;
+const TIMELINE_GUTTER = 52;
+
+function eventStart(event: CalendarEventItem) {
+  return event.startHour * 60 + event.startMinute;
+}
+
+function latestStart(duration: number) {
+  return Math.max(0, MINUTES_PER_DAY - Math.max(1, duration));
+}
+
+function layoutTimeline(events: CalendarEventItem[], firstMinute: number, lastMinute: number) {
+  const tiles = events.flatMap((event) => {
+    const start = Math.max(firstMinute, eventStart(event));
+    const end = Math.min(lastMinute, eventStart(event) + event.durationMinutes);
+    return start < end ? [{ event, start, end, lane: 0, laneCount: 1 }] : [];
+  });
+
+  const laneEnds: number[] = [];
+  let groupStart = 0;
+  let groupEnd = firstMinute;
+  for (const [index, tile] of tiles.entries()) {
+    if (tile.start >= groupEnd && laneEnds.length) {
+      for (const grouped of tiles.slice(groupStart, index)) grouped.laneCount = laneEnds.length;
+      laneEnds.length = 0;
+      groupStart = index;
+    }
+    const freeLane = laneEnds.findIndex((end) => end <= tile.start);
+    tile.lane = freeLane === -1 ? laneEnds.length : freeLane;
+    laneEnds[tile.lane] = tile.end;
+    groupEnd = Math.max(groupEnd, tile.end);
+  }
+  for (const grouped of tiles.slice(groupStart)) grouped.laneCount = laneEnds.length;
+  return tiles;
+}
 
 const CATEGORY_COLORS: Record<string, { bg: string; border: string; text: string; lightBg: string; emoji: string }> = {
   dining: { bg: '#E6F4EA', border: '#137333', text: '#137333', lightBg: '#CEEAD6', emoji: '🍽️' },
@@ -340,7 +375,6 @@ export default function GoogleCalendarWorkspace({
   standbyPlaces: propStandbyPlaces,
   onEventsChange,
   onStandbyChange,
-  onSave,
   readOnly = false,
   isDetailPage = false,
   isUserPro = true,
@@ -365,6 +399,7 @@ export default function GoogleCalendarWorkspace({
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
 
   const [activeDay, setActiveDay] = useState(1);
+  const [wholeTripBudget, setWholeTripBudget] = useState(false);
   const [daysCount, setDaysCount] = useState(propDaysCount);
   const [showCartInDetail, setShowCartInDetail] = useState(false);
 
@@ -393,7 +428,7 @@ export default function GoogleCalendarWorkspace({
           address: p.address,
           lat: p.lat,
           lng: p.lng,
-          cost: p.estimated_cost || 50000,
+          cost: p.estimated_cost ?? null,
           suggestedDuration: 90,
         }));
       } else {
@@ -450,7 +485,7 @@ export default function GoogleCalendarWorkspace({
           list
             .map(
               (e) =>
-                `${e.placeId || e.id}-${e.dayNumber}-${e.startHour}-${e.startMinute}-${e.durationMinutes}-${e.cost}`
+                `${e.id}-${e.dayNumber}-${e.startHour}-${e.startMinute}-${e.durationMinutes}-${e.cost}`
             )
             .sort()
             .join('|');
@@ -661,6 +696,7 @@ export default function GoogleCalendarWorkspace({
 
   // State modal ghi / sửa chi tiêu theo ngày & địa điểm
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseForActivity, setExpenseForActivity] = useState(false);
   const expenseScrollViewRef = useRef<ScrollView>(null);
   const [selectedExpenseDay, setSelectedExpenseDay] = useState<number>(1);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>(''); // eventId hoặc 'custom'
@@ -686,16 +722,17 @@ export default function GoogleCalendarWorkspace({
 
   // ── REAL POINTER DRAG & DROP STATE ──
   const [pointerDrag, setPointerDrag] = useState<{
-    type: 'event' | 'standby';
+    type: 'event' | 'standby' | 'resize';
     id: string;
     item: StandbyPlaceItem | CalendarEventItem;
+    pointerId: number;
     startX: number;
     startY: number;
     currentX: number;
     currentY: number;
+    offsetY: number;
   } | null>(null);
   const pointerDragRef = useRef(pointerDrag);
-  pointerDragRef.current = pointerDrag;
 
   const pendingPatchRef = useRef<{ events: CalendarEventItem[]; timestamp: number } | null>(null);
 
@@ -782,7 +819,8 @@ export default function GoogleCalendarWorkspace({
             if (
               incoming.dayNumber !== ev.dayNumber ||
               incoming.startHour !== ev.startHour ||
-              incoming.startMinute !== ev.startMinute
+              incoming.startMinute !== ev.startMinute ||
+              incoming.durationMinutes !== ev.durationMinutes
             ) {
               return {
                 ...ev,
@@ -808,25 +846,32 @@ export default function GoogleCalendarWorkspace({
     }
   }, [patchTimestamp, externalPatch]);
 
-  const [hoveredHourSlot, setHoveredHourSlot] = useState<number | null>(null);
+  const [hoveredMinute, setHoveredMinute] = useState<number | null>(null);
   const [hoveredCartZone, setHoveredCartZone] = useState(false);
   const [hoveredDayTab, setHoveredDayTab] = useState<number | null>(null);
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
 
-  // Bộ lọc khung giờ và điều hướng thời gian trên Mobile (06:00 -> 23:00)
+  // Bộ lọc khung giờ và điều hướng thời gian trên Mobile
   const [mobileTimeFilter, setMobileTimeFilter] = useState<'all' | 'morning' | 'afternoon' | 'evening'>('all');
   const [movingEvent, setMovingEvent] = useState<CalendarEventItem | null>(null);
   const [selectedMoveDay, setSelectedMoveDay] = useState<number>(activeDay);
+  const [moveTime, setMoveTime] = useState('');
+  const [moveEndTime, setMoveEndTime] = useState<string | null>(null);
+  const [moveTimeError, setMoveTimeError] = useState('');
+  const [addActivityOpen, setAddActivityOpen] = useState(false);
+  const timelineScroll = useRef<ScrollView>(null);
 
-  useEffect(() => {
-    if (movingEvent) {
-      setSelectedMoveDay(movingEvent.dayNumber);
-    }
-  }, [movingEvent]);
+  const openMoveDialog = (event: CalendarEventItem) => {
+    setSelectedMoveDay(event.dayNumber);
+    setMoveTime(formatCalendarTime(eventStart(event)));
+    setMoveEndTime(null);
+    setMoveTimeError('');
+    setMovingEvent(event);
+  };
 
   const displayedHours = useMemo(() => {
     if (isDesktop || mobileTimeFilter === 'all') return HOURS;
-    if (mobileTimeFilter === 'morning') return HOURS.filter((h) => h >= 6 && h < 12);
+    if (mobileTimeFilter === 'morning') return HOURS.filter((h) => h < 12);
     if (mobileTimeFilter === 'afternoon') return HOURS.filter((h) => h >= 12 && h < 18);
     if (mobileTimeFilter === 'evening') return HOURS.filter((h) => h >= 18 && h <= 23);
     return HOURS;
@@ -836,91 +881,58 @@ export default function GoogleCalendarWorkspace({
   const currentDayEvents = useMemo(() => {
     return events
       .filter((ev) => Number(ev.dayNumber) === Number(activeDay))
-      .sort((a, b) => a.startHour * 60 + a.startMinute - (b.startHour * 60 + b.startMinute));
+      .sort((a, b) => eventStart(a) - eventStart(b));
   }, [events, activeDay]);
 
-  // Kế hoạch ngân sách phân bổ theo danh mục: ăn, cf, nghỉ ngơi, vui chơi, khác, tổng
-  const plannedBudget = useMemo(() => {
-    const total = Number(totalBudget) || 5000000;
-    if (budgetBreakdown) {
-      const food = Number(budgetBreakdown.food) || Math.round(total * 0.25);
-      const cafe = Number(budgetBreakdown.cafe) || Math.round(total * 0.10);
-      const hotel = Number(budgetBreakdown.hotel) || Math.round(total * 0.30);
-      const attraction = Number(budgetBreakdown.entertainment) || Math.round(total * 0.15);
-      const other = Number(budgetBreakdown.transport) || Math.round(total * 0.20);
-      return {
-        dining: food,
-        cafe: cafe,
-        hotel: hotel,
-        attraction: attraction,
-        other: other,
-        total: total,
-      };
-    }
-    return {
-      dining: Math.round(total * 0.25),
-      cafe: Math.round(total * 0.10),
-      hotel: Math.round(total * 0.30),
-      attraction: Math.round(total * 0.15),
-      other: Math.round(total * 0.20),
-      total: total,
-    };
-  }, [totalBudget, budgetBreakdown]);
+  const firstTimelineMinute = displayedHours[0] * 60;
+  const lastTimelineMinute = (displayedHours[displayedHours.length - 1] + 1) * 60;
+  const timelineDays = useMemo(() => isDesktop && wholeTripBudget
+    ? Array.from({ length: daysCount }, (_, index) => index + 1)
+    : [activeDay], [activeDay, daysCount, isDesktop, wholeTripBudget]);
+  const timelineTiles = useMemo(
+    () => timelineDays.flatMap((day, dayIndex) => layoutTimeline(events
+      .filter((event) => event.dayNumber === day).sort((a, b) => eventStart(a) - eventStart(b)),
+      firstTimelineMinute, lastTimelineMinute).map((tile) => ({ ...tile, dayIndex }))),
+    [events, firstTimelineMinute, lastTimelineMinute, timelineDays]
+  );
 
-  // Bảng ngân sách ma trận Excel theo chuẩn 5 hạng mục: ăn, cf, nghỉ ngơi, vui chơi, khác, tổng
-  const budgetStats = useMemo(() => {
-    const totalScheduled = events.reduce((sum, ev) => sum + (Number(ev.cost) || 0), 0);
-    const dayScheduled = currentDayEvents.reduce((sum, ev) => sum + (Number(ev.cost) || 0), 0);
-    const remaining = (Number(totalBudget) || 0) - totalScheduled;
-
-    const estimated = {
-      dining: 0,
-      cafe: 0,
-      hotel: 0,
-      attraction: 0,
-      other: 0,
-      total: totalScheduled,
-    };
-
-    events.forEach((ev) => {
-      const c = (ev.category || '').toLowerCase();
-      if (c === 'dining' || c.includes('ăn') || c.includes('food')) {
-        estimated.dining += Number(ev.cost) || 0;
-      } else if (
-        c === 'cafe' || c === 'coffee' ||
-        c.includes('cà phê') || c.includes('cafe') || c.includes('coffee') || c.includes('cf') || c.includes('trà') ||
-        (ev.title || '').toLowerCase().includes('cà phê') ||
-        (ev.title || '').toLowerCase().includes('cafe') ||
-        (ev.title || '').toLowerCase().includes('coffee')
-      ) {
-        estimated.cafe += Number(ev.cost) || 0;
-      } else if (c === 'hotel' || c === 'accommodation' || c.includes('khách sạn') || c.includes('nghỉ') || c.includes('homestay') || c.includes('resort')) {
-        estimated.hotel += Number(ev.cost) || 0;
-      } else if (c === 'attraction' || c === 'experience' || c.includes('chơi') || c.includes('tham quan') || c.includes('vé')) {
-        estimated.attraction += Number(ev.cost) || 0;
-      } else {
-        estimated.other += Number(ev.cost) || 0;
-      }
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const firstEvent = eventsRef.current.reduce((earliest, event) =>
+        event.dayNumber === activeDay ? Math.min(earliest, eventStart(event)) : earliest, 6 * 60);
+      timelineScroll.current?.scrollTo({ y: Math.max(0, firstEvent - firstTimelineMinute) * PIXELS_PER_MINUTE, animated: false });
     });
+    return () => cancelAnimationFrame(frame);
+  }, [activeDay, mobileTimeFilter, firstTimelineMinute]);
 
-    const remainingByCategory = {
-      dining: plannedBudget.dining - estimated.dining,
-      cafe: plannedBudget.cafe - estimated.cafe,
-      hotel: plannedBudget.hotel - estimated.hotel,
-      attraction: plannedBudget.attraction - estimated.attraction,
-      other: plannedBudget.other - estimated.other,
-      total: remaining,
-    };
-
+  const budgetSummary = useMemo(() => {
+    const scopeEvents = wholeTripBudget ? events : currentDayEvents;
+    const scopeLogs = wholeTripBudget ? expenseLogs : expenseLogs.filter(log => Number(log.dayNumber) === activeDay);
+    const columns = [
+      ['dining', 'Ăn uống', budgetBreakdown?.dining ?? budgetBreakdown?.food],
+      ['cafe', 'Cà phê', budgetBreakdown?.cafe],
+      ['hotel', 'Lưu trú', budgetBreakdown?.accommodation ?? budgetBreakdown?.hotel],
+      ['attraction', 'Vui chơi', budgetBreakdown?.entertainment],
+      ['other', 'Di chuyển & khác', budgetBreakdown?.transport ?? budgetBreakdown?.other],
+    ] as const;
+    const categories = columns.map(([key, label, allocation]) => {
+      const items = scopeEvents.filter(event => autoClassifyCategory(event.category, event.title).key === key);
+      return {
+        key, label,
+        planned: wholeTripBudget ? allocation ?? null : null,
+        estimate: items.reduce((sum, item) => sum + (item.cost ?? 0), 0),
+        unknown: items.filter(item => item.cost == null).length,
+        spent: scopeLogs.filter(log => log.category === key).reduce((sum, log) => sum + log.amount, 0),
+      };
+    });
     return {
-      totalScheduled,
-      dayScheduled,
-      remaining,
-      percentUsed: Math.min(100, Math.round((totalScheduled / (Number(totalBudget) || 1)) * 100)),
-      estimated,
-      remainingByCategory,
+      categories,
+      planned: wholeTripBudget ? totalBudget ?? null : null,
+      estimate: categories.reduce((sum, category) => sum + category.estimate, 0),
+      spent: categories.reduce((sum, category) => sum + category.spent, 0),
+      unknown: categories.reduce((sum, category) => sum + category.unknown, 0),
     };
-  }, [events, currentDayEvents, totalBudget, plannedBudget]);
+  }, [activeDay, budgetBreakdown, currentDayEvents, events, expenseLogs, totalBudget, wholeTripBudget]);
 
   // Tổng tiền thực tế đã dùng từ 5 hạng mục
   const totalActual = useMemo(() => {
@@ -933,29 +945,6 @@ export default function GoogleCalendarWorkspace({
     );
   }, [actualExpenses]);
 
-  // Số tiền còn lại: tính theo số thực tế đã dùng (nếu có chi tiêu thực tế), hoặc theo dự toán ước tính
-  const effectiveRemaining = useMemo(() => {
-    if (totalActual > 0) {
-      return {
-        isActual: true,
-        dining: plannedBudget.dining - (actualExpenses.dining || 0),
-        cafe: plannedBudget.cafe - (actualExpenses.cafe || 0),
-        hotel: plannedBudget.hotel - (actualExpenses.hotel || 0),
-        attraction: plannedBudget.attraction - (actualExpenses.attraction || 0),
-        other: plannedBudget.other - (actualExpenses.other || 0),
-        total: plannedBudget.total - totalActual,
-      };
-    }
-    return {
-      isActual: false,
-      dining: budgetStats.remainingByCategory.dining,
-      cafe: budgetStats.remainingByCategory.cafe,
-      hotel: budgetStats.remainingByCategory.hotel,
-      attraction: budgetStats.remainingByCategory.attraction,
-      other: budgetStats.remainingByCategory.other,
-      total: budgetStats.remaining,
-    };
-  }, [totalActual, plannedBudget, actualExpenses, budgetStats]);
 
   // Mở modal thêm chi tiêu cho một ngày cụ thể (hoặc một sự kiện cụ thể)
   const openAddExpenseModal = (
@@ -969,6 +958,7 @@ export default function GoogleCalendarWorkspace({
     setEditingLogId(null);
 
     const dayEvs = events.filter((e) => Number(e.dayNumber) === Number(targetDay));
+    setExpenseForActivity(dayEvs.some((event) => event.id === preselectedEventId));
     if (preselectedEventId) {
       const ev = dayEvs.find((e) => e.id === preselectedEventId);
       if (ev) {
@@ -1006,6 +996,7 @@ export default function GoogleCalendarWorkspace({
   // Mở modal sửa một bản ghi chi tiêu đã có (thích sửa lúc nào cũng được!)
   const openEditExpenseLog = (log: ExpenseLogItem) => {
     if (canEditBudget === false) return;
+    setExpenseForActivity(Boolean(log.placeId && log.placeId !== 'custom'));
     setEditingLogId(log.id);
     setSelectedExpenseDay(log.dayNumber || 1);
     setSelectedPlaceId(log.placeId || 'custom');
@@ -1055,7 +1046,7 @@ export default function GoogleCalendarWorkspace({
         setCustomPlaceName(ev.title);
         const autoCat = autoClassifyCategory(ev.category, ev.title);
         setManualCategory(autoCat.key);
-        if (!expenseAmountInput && ev.cost) {
+        if (!expenseAmountInput && ev.cost != null) {
           setExpenseAmountInput(String(ev.cost));
         }
       }
@@ -1351,7 +1342,7 @@ export default function GoogleCalendarWorkspace({
           address: h.address,
           lat: h.lat,
           lng: h.lng,
-          cost: (Number(h.cost) || 0) * nightsCount,
+          cost: h.cost == null ? null : h.cost * nightsCount,
           dayNumber: 1,
           startHour: 14,
           startMinute: 0,
@@ -1394,10 +1385,32 @@ export default function GoogleCalendarWorkspace({
       });
     });
 
-    setEvents(newEvents);
+    const previousByPlace = new Map(eventsRef.current.map(event => [event.placeId || event.id, event]));
+    const nextEvents = newEvents.map(event => {
+      const previous = previousByPlace.get(event.placeId || event.id);
+      const durationMinutes = Math.min(event.durationMinutes, MINUTES_PER_DAY - eventStart(event));
+      if (!previous) return { ...event, durationMinutes };
+      return {
+        ...previous, dayNumber: event.dayNumber, startHour: event.startHour,
+        startMinute: event.startMinute, durationMinutes,
+      };
+    });
+    eventsRef.current = nextEvents;
+    standbyListRef.current = [];
+    setEvents(nextEvents);
     setStandbyList([]);
-    notifyChanges(newEvents, []);
-    showToast('✓ AI đã tối ưu hóa lộ trình và phân bổ lịch trình thông minh!', 3500);
+    onEventsChange?.(nextEvents);
+    notifyChanges(nextEvents, []);
+    for (const event of nextEvents) {
+      const previous = previousByPlace.get(event.placeId || event.id);
+      if (!previous) {
+        onEventDelta?.({ type: 'assign_standby', event, placeId: event.placeId || event.id, timestamp: Date.now() });
+      } else if (previous.dayNumber !== event.dayNumber || eventStart(previous) !== eventStart(event) || previous.durationMinutes !== event.durationMinutes) {
+        onEventDelta?.({ type: 'move_event', eventId: event.id, placeId: event.placeId, dayNumber: event.dayNumber,
+          startHour: event.startHour, startMinute: event.startMinute, durationMinutes: event.durationMinutes, timestamp: Date.now() });
+      }
+    }
+    showToast('✓ Đã xếp lại lịch theo khoảng cách.', 3500);
   };
 
   // Tọa độ trung tâm thành phố
@@ -1416,7 +1429,12 @@ export default function GoogleCalendarWorkspace({
   }, [currentDayEvents, standbyList, cityName]);
 
   // Thêm một địa điểm vào lịch
-  const addPlaceToCalendar = (place: StandbyPlaceItem, targetHour?: number, immediate: boolean = false) => {
+  const addPlaceToCalendar = (
+    place: StandbyPlaceItem,
+    targetStart?: number,
+    immediate = false,
+    targetDay = activeDayRef.current
+  ) => {
     if (readOnly) return;
     if (!isUserPro) {
       if (onUpgradePro) onUpgradePro();
@@ -1436,21 +1454,17 @@ export default function GoogleCalendarWorkspace({
       }
     }
 
-    let hour = targetHour;
-    if (hour === undefined) {
+    let start = targetStart;
+    if (start === undefined) {
       const usedHours = new Set(
         eventsRef.current
-          .filter((ev) => Number(ev.dayNumber) === Number(activeDayRef.current))
+          .filter((ev) => Number(ev.dayNumber) === Number(targetDay))
           .map((e) => e.startHour)
       );
-      for (let h = 8; h <= 23; h++) {
-        if (!usedHours.has(h)) {
-          hour = h;
-          break;
-        }
-      }
-      if (hour === undefined) hour = 8;
+      start = (HOURS.find((hour) => hour >= 8 && !usedHours.has(hour)) ?? 8) * 60;
     }
+    const duration = Math.min(place.suggestedDuration || 90, MINUTES_PER_DAY);
+    start = Math.min(start, latestStart(duration));
 
     const newEvent: CalendarEventItem = {
       id: `ev-${place.id}-${Date.now()}`,
@@ -1461,10 +1475,10 @@ export default function GoogleCalendarWorkspace({
       lat: place.lat,
       lng: place.lng,
       cost: place.cost,
-      dayNumber: activeDayRef.current,
-      startHour: Number(hour),
-      startMinute: 0,
-      durationMinutes: place.suggestedDuration || 90,
+      dayNumber: targetDay,
+      startHour: Math.floor(start / 60),
+      startMinute: start % 60,
+      durationMinutes: duration,
       partner_id: place.partner_id,
       is_partner: place.is_partner,
       is_pro_partner: place.is_pro_partner,
@@ -1500,6 +1514,7 @@ export default function GoogleCalendarWorkspace({
       timestamp: Date.now(),
     });
     onUserAction?.(`đã thêm "${place.name}"`, 'add_item', place.name, place.id);
+    return newEvent;
   };
 
   // Trả sự kiện từ lịch về giỏ chờ
@@ -1511,7 +1526,7 @@ export default function GoogleCalendarWorkspace({
       return;
     }
     const ev = eventsRef.current.find((e) => e.id === eventId);
-    if (!ev) return;
+    if (!ev || getLockUser(ev)) return;
 
     const returnItem: StandbyPlaceItem = {
       id: ev.placeId || `p-${Date.now()}`,
@@ -1579,8 +1594,8 @@ export default function GoogleCalendarWorkspace({
       }
     }
     if (!targetHour) targetHour = 8;
-    addPlaceToCalendar(item, targetHour, true);
-    showToast(`✓ Đã xếp "${item.name}" vào Ngày ${targetDay} lúc ${targetHour < 10 ? '0' + targetHour : targetHour}:00!`, 3000);
+    const added = addPlaceToCalendar(item, targetHour * 60, true, targetDay);
+    if (added) showToast(`✓ Đã xếp "${item.name}" vào Ngày ${targetDay} lúc ${formatCalendarTime(eventStart(added))}!`, 3000);
   };
 
   // Xử lý nút bấm gán nhanh từ khay giỏ chờ (R3): ưu tiên mốc giờ đã chọn hoặc tự tìm slot trống đầu tiên
@@ -1592,91 +1607,72 @@ export default function GoogleCalendarWorkspace({
       return;
     }
     if (selectedTargetHour !== null) {
-      addPlaceToCalendar(item, selectedTargetHour, true);
-      showToast(`✓ Đã xếp "${item.name}" vào Ngày ${activeDay} lúc ${selectedTargetHour < 10 ? '0' + selectedTargetHour : selectedTargetHour}:00!`, 3000);
+      const added = addPlaceToCalendar(item, selectedTargetHour * 60, true);
+      if (added) showToast(`✓ Đã xếp "${item.name}" vào Ngày ${activeDay} lúc ${formatCalendarTime(eventStart(added))}!`, 3000);
       setSelectedTargetHour(null);
     } else {
       handleQuickAddStandbyToDay(item, activeDay);
     }
   };
 
-  // Đổi giờ bắt đầu của sự kiện
-  const moveEventHour = (eventId: string, deltaHours: number) => {
-    if (readOnly) return;
-    if (!isUserPro) {
-      if (onUpgradePro) onUpgradePro();
-      showToast('🔒 Tính năng Thay đổi giờ Lịch trình dành riêng cho thành viên Gói PRO!', 3000);
-      return;
-    }
-    let movedTitle = 'Hoạt động';
-    let changedEvent: CalendarEventItem | undefined;
-    const nextEvents = eventsRef.current.map((ev) => {
-      if (ev.id === eventId) {
-        movedTitle = ev.title;
-        const newHour = Math.max(6, Math.min(23, ev.startHour + deltaHours));
-        const updated = { ...ev, startHour: newHour };
-        changedEvent = updated;
-        return updated;
-      }
-      return ev;
-    });
-    setEvents(nextEvents);
-    eventsRef.current = nextEvents;
-    debouncedEventsChange(nextEvents);
-    notifyChanges(nextEvents, standbyListRef.current);
-    if (changedEvent) {
-      onEventDelta?.({
-        type: 'move_event',
-        eventId: (changedEvent as any).id,
-        placeId: (changedEvent as any).placeId,
-        dayNumber: (changedEvent as any).dayNumber,
-        startHour: (changedEvent as any).startHour,
-        startMinute: (changedEvent as any).startMinute,
-        durationMinutes: (changedEvent as any).durationMinutes,
-        timestamp: Date.now(),
-      });
-    }
-    onUserAction?.(`đang di chuyển "${movedTitle}"`, 'drag_item', movedTitle, eventId);
+  const getLockUser = (item: StandbyPlaceItem | CalendarEventItem) => {
+    const locks = lockedItemsRef.current;
+    const title = 'title' in item ? item.title : item.name;
+    const itemId = (item as CalendarEventItem & { item_id?: string }).item_id;
+    return locks?.[item.id] || (itemId ? locks?.[itemId] : undefined) || locks?.[title];
   };
 
-  const moveToHourAndDay = (eventId: string, targetHour: number, targetDay?: number) => {
-    if (readOnly) return;
-    if (!isUserPro) {
-      if (onUpgradePro) onUpgradePro();
-      showToast('🔒 Tính năng Thay đổi giờ Lịch trình dành riêng cho thành viên Gói PRO!', 3000);
-      return;
-    }
-    let movedTitle = 'Hoạt động';
-    let changedEvent: CalendarEventItem | undefined;
-    const nextEvents = eventsRef.current.map((ev) => {
-      if (ev.id === eventId) {
-        movedTitle = ev.title;
-        const validHour = Math.max(6, Math.min(23, targetHour));
-        const validDay = targetDay !== undefined ? targetDay : ev.dayNumber;
-        const updated = { ...ev, startHour: validHour, dayNumber: validDay };
-        changedEvent = updated;
-        return updated;
-      }
-      return ev;
-    });
+  const moveEventToMinute = (eventId: string, start: number, day: number, newDuration?: number) => {
+    const event = eventsRef.current.find((item) => item.id === eventId);
+    if (!event || readOnly || !isUserPro || getLockUser(event)) return false;
+    const durationMinutes = newDuration ?? event.durationMinutes;
+    if (eventStart(event) === start && event.dayNumber === day && event.durationMinutes === durationMinutes) return true;
+
+    const moved = { ...event, dayNumber: day, startHour: Math.floor(start / 60), startMinute: start % 60, durationMinutes };
+    const nextEvents = eventsRef.current.map((item) => item.id === eventId ? moved : item);
     setEvents(nextEvents);
     eventsRef.current = nextEvents;
-    debouncedEventsChange(nextEvents);
+    if (eventsChangeDebouncerRef.current) clearTimeout(eventsChangeDebouncerRef.current);
+    eventsChangeDebouncerRef.current = null;
+    onEventsChange?.(nextEvents);
+    onEventDelta?.({
+      type: 'move_event',
+      eventId,
+      placeId: moved.placeId,
+      dayNumber: moved.dayNumber,
+      startHour: moved.startHour,
+      startMinute: moved.startMinute,
+      durationMinutes: moved.durationMinutes,
+      timestamp: Date.now(),
+    });
     notifyChanges(nextEvents, standbyListRef.current);
-    if (changedEvent) {
-      onEventDelta?.({
-        type: 'move_event',
-        eventId: (changedEvent as any).id,
-        placeId: (changedEvent as any).placeId,
-        dayNumber: (changedEvent as any).dayNumber,
-        startHour: (changedEvent as any).startHour,
-        startMinute: (changedEvent as any).startMinute,
-        durationMinutes: (changedEvent as any).durationMinutes,
-        timestamp: Date.now(),
-      });
+    showToast('✓ Đã cập nhật "' + moved.title + '" · ' + formatCalendarTime(start) + ' – ' + formatCalendarTime(Math.min(MINUTES_PER_DAY, start + durationMinutes)));
+    return true;
+  };
+
+  const submitMoveTime = () => {
+    if (!movingEvent) return;
+    const start = parseCalendarTime(moveTime);
+    if (start === null) {
+      setMoveTimeError('Nhập giờ hợp lệ theo định dạng HH:mm.');
+      return;
     }
-    showToast(`✓ Đã chuyển "${movedTitle}" sang lúc ${targetHour < 10 ? '0' + targetHour : targetHour}:00!`, 3000);
-    onUserAction?.(`đang di chuyển "${movedTitle}"`, 'drag_item', movedTitle, eventId);
+    const end = moveEndTime === null ? start + movingEvent.durationMinutes
+      : moveEndTime.trim() === '24:00' ? MINUTES_PER_DAY : parseCalendarTime(moveEndTime);
+    if (end === null || end <= start) {
+      setMoveTimeError('Giờ kết thúc phải sau giờ bắt đầu.');
+      return;
+    }
+    if (end > MINUTES_PER_DAY) {
+      setMoveTimeError('Hoạt động phải kết thúc trước hoặc đúng 24:00.');
+      return;
+    }
+    if (!moveEventToMinute(movingEvent.id, start, selectedMoveDay, end - start)) {
+      setMoveTimeError('Hoạt động hiện không thể đổi giờ.');
+      return;
+    }
+    setActiveDay(selectedMoveDay);
+    setMovingEvent(null);
   };
 
   // Thêm địa điểm vào giỏ chờ: Mở thẳng Live Map để người dùng nhặt tiếp vào giỏ
@@ -1728,7 +1724,7 @@ export default function GoogleCalendarWorkspace({
               address: p.address || '',
               lat: p.lat,
               lng: p.lng,
-              cost: p.estimated_cost || p.cost || 50000,
+              cost: p.estimated_cost ?? p.cost ?? null,
               suggestedDuration: p.suggestedDuration || 90,
               time: p.suggested_time || p.time || '10:00 - 11:30',
               image: p.image_url || p.image || null,
@@ -1757,7 +1753,7 @@ export default function GoogleCalendarWorkspace({
           address: p.address,
           lat: p.lat,
           lng: p.lng,
-          cost: p.estimated_cost || 50000,
+          cost: p.estimated_cost ?? null,
           suggestedDuration: 90,
         }));
       if (more.length > 0) {
@@ -1773,380 +1769,186 @@ export default function GoogleCalendarWorkspace({
     }
   };
 
-  // ── XỬ LÝ REAL POINTER DRAG & DROP TRÊN WEB ──
+  // Kéo thả trên web desktop
   const handleStartPointerDrag = (
     item: StandbyPlaceItem | CalendarEventItem,
-    type: 'event' | 'standby',
-    e: any
+    type: 'event' | 'standby' | 'resize',
+    event: React.PointerEvent<HTMLElement>
   ) => {
-    if (readOnly) return;
-    // Trên mobile hoặc native, tắt DnD chuột web để giải phóng cử chỉ vuốt chạm tự nhiên (R3)
-    if (!isDesktop || Platform.OS !== 'web') return;
-    const itemTitle = (item as any).title || (item as any).name || 'Hoạt động';
-    const currentLocked = lockedItemsRef.current || lockedItems;
-    const lockUserId = currentLocked && (
-      currentLocked[item.id] ||
-      (item.id ? currentLocked[String(item.id)] : null) ||
-      ((item as any).item_id ? currentLocked[(item as any).item_id] : null) ||
-      ((item as any).item_id ? currentLocked[String((item as any).item_id)] : null) ||
-      currentLocked[itemTitle] ||
-      ((item as any).title ? currentLocked[(item as any).title] : null) ||
-      ((item as any).name ? currentLocked[(item as any).name] : null)
-    );
-    if (lockUserId) {
-      const members = onlineMembersRef.current || onlineMembers;
-      const lockUserName = members?.find((m: any) => m.user_id === lockUserId)?.display_name || 'Thành viên khác';
-      showToast(`🔒 "${itemTitle}" đang được ${lockUserName} giữ!`, 3000);
-      return;
-    }
+    if (readOnly || !isDesktop || event.button !== 0 || pointerDragRef.current) return;
     if (!isUserPro) {
-      if (onUpgradePro) onUpgradePro();
-      showToast(type === 'standby' ? '🔒 Tính năng Khay Giỏ Hàng dành riêng cho thành viên Gói PRO!' : '🔒 Tính năng Kéo thả Lịch trình dành riêng cho thành viên Gói PRO!', 3000);
+      onUpgradePro?.();
+      showToast('🔒 Tính năng kéo thả lịch trình dành riêng cho thành viên Gói PRO!');
       return;
     }
-    if (e?.button !== undefined && e.button !== 0) return; // Chỉ chuột trái
 
-    const clientX = e?.clientX ?? (e?.touches && e.touches[0]?.clientX) ?? 0;
-    const clientY = e?.clientY ?? (e?.touches && e.touches[0]?.clientY) ?? 0;
-
-    const dragObj = {
-      type,
-      id: item.id,
-      item,
-      startX: clientX,
-      startY: clientY,
-      currentX: clientX,
-      currentY: clientY,
-    };
-    setPointerDrag(dragObj);
-    pointerDragRef.current = dragObj;
-
-    // Broadcast lock
-    onUserAction?.(`đang kéo "${itemTitle}"`, 'drag_item', itemTitle, item.id);
-
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.body.style.userSelect = 'none';
-      document.body.style.cursor = 'grabbing';
+    const title = 'title' in item ? item.title : item.name;
+    const lockUserId = getLockUser(item);
+    if (lockUserId) {
+      const member = onlineMembersRef.current?.find((person) => person.user_id === lockUserId);
+      showToast('🔒 "' + title + '" đang được ' + (member?.display_name || 'thành viên khác') + ' giữ!');
+      return;
     }
+
+    const { clientX, clientY, pointerId } = event;
+    const bounds = type === 'standby' ? null : event.currentTarget.getBoundingClientRect();
+    const drag = {
+      type, id: item.id, item, pointerId, startX: clientX, startY: clientY,
+      currentX: clientX, currentY: clientY,
+      offsetY: bounds ? clientY - (type === 'resize' ? bounds.bottom : bounds.top) : 0,
+    };
+    pointerDragRef.current = drag;
+    setPointerDrag(drag);
+    onUserAction?.('đang kéo "' + title + '"', 'drag_item', title, item.id);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
   };
 
-  // Global Pointer / Mouse Move & Up Listeners
+  const dragActions = useRef({ moveEventToMinute, addPlaceToCalendar, removeEventToStandby, onUserAction, canEdit: true });
+  dragActions.current = { moveEventToMinute, addPlaceToCalendar, removeEventToStandby, onUserAction, canEdit: !readOnly && isUserPro };
+
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    let frame: number | null = null;
 
-    const findTargetHourFromPoint = (x: number, y: number): number | null => {
-      if (typeof document === 'undefined') return null;
-      const elem = document.elementFromPoint(x, y);
-      if (!elem) return null;
-
-      const hourEl = elem.closest('[data-hour], [data-hour-row], [data-testid*="calendar-hour-row-"]');
-      if (hourEl) {
-        const dh = hourEl.getAttribute('data-hour');
-        if (dh) {
-          const val = parseInt(dh, 10);
-          if (!isNaN(val)) return val;
-        }
-        const tid = hourEl.getAttribute('data-testid') || '';
-        const m = tid.match(/calendar-hour-row-(\d+)/);
-        if (m) {
-          const val = parseInt(m[1], 10);
-          if (!isNaN(val)) return val;
-        }
+    const targetAtPointer = (drag: NonNullable<typeof pointerDrag>) => {
+      const hit = document.elementFromPoint(drag.currentX, drag.currentY);
+      const cart = !!hit?.closest('[data-cart-dropzone], [data-cartdropzone], [data-testid*="cart-dropzone"]');
+      const dayTab = hit?.closest('[data-testid^="tab-day-"]');
+      const day = dayTab ? Number(dayTab.getAttribute('data-testid')?.slice('tab-day-'.length)) : null;
+      const track = hit?.closest('[data-testid="calendar-grid-container"]');
+      const rect = track?.getBoundingClientRect();
+      let minute: number | null = null;
+      let timelineDay: number | null = null;
+      if (rect && drag.currentX >= rect.left + TIMELINE_GUTTER) {
+        const days = track?.getAttribute('data-timeline-days')?.split(',').map(Number) ?? [];
+        const column = Math.floor((drag.currentX - rect.left - TIMELINE_GUTTER) / (rect.width - TIMELINE_GUTTER) * days.length);
+        timelineDay = days[column] ?? null;
+        const duration = 'durationMinutes' in drag.item ? drag.item.durationMinutes : drag.item.suggestedDuration || 90;
+        const offset = Math.round((drag.currentY - rect.top - drag.offsetY) / PIXELS_PER_MINUTE);
+        minute = drag.type === 'resize' && 'startHour' in drag.item
+          ? Math.max(eventStart(drag.item) + 1, Math.min(MINUTES_PER_DAY, offset))
+          : Math.max(0, Math.min(latestStart(duration), offset));
       }
-
-      // Fallback: nếu trúng trong vùng khung giờ calendar
-      const gridEl = elem.closest('[data-calendar-grid], [data-testid="calendar-time-grid"]');
-      if (gridEl) {
-        const rows = gridEl.querySelectorAll('[data-testid*="calendar-hour-row-"]');
-        for (let i = 0; i < rows.length; i++) {
-          const rect = rows[i].getBoundingClientRect();
-          if (y >= rect.top && y <= rect.bottom) {
-            const tid = rows[i].getAttribute('data-testid') || '';
-            const m = tid.match(/calendar-hour-row-(\d+)/);
-            if (m) return parseInt(m[1], 10);
-          }
-        }
-      }
-      return null;
+      return { cart, day, minute, timelineDay, hit };
     };
 
-    const handleGlobalPointerMove = (e: MouseEvent | TouchEvent) => {
-      if (!pointerDragRef.current) return;
-      const clientX = 'clientX' in e ? e.clientX : e.touches[0]?.clientX || 0;
-      const clientY = 'clientY' in e ? e.clientY : e.touches[0]?.clientY || 0;
-
-      setPointerDrag((prev) => (prev ? { ...prev, currentX: clientX, currentY: clientY } : null));
-
-      const elem = document.elementFromPoint(clientX, clientY);
-      const targetHour = findTargetHourFromPoint(clientX, clientY);
-      setHoveredHourSlot(targetHour);
-
-      const cartEl = elem?.closest('[data-cart-dropzone], [data-cartdropzone], [data-testid*="cart-dropzone"]');
-      setHoveredCartZone(!!cartEl);
-
-      const dayEl = elem?.closest('[data-day-tab], [data-testid*="tab-day-"]');
-      if (dayEl) {
-        const dStr = dayEl.getAttribute('data-day-tab');
-        if (dStr) {
-          const d = parseInt(dStr, 10);
-          if (!isNaN(d)) setHoveredDayTab(d);
-        } else {
-          const tid = dayEl.getAttribute('data-testid') || '';
-          const m = tid.match(/tab-day-(\d+)/);
-          if (m) setHoveredDayTab(parseInt(m[1], 10));
-        }
-      } else {
-        setHoveredDayTab(null);
-      }
+    const updatePreview = (target: ReturnType<typeof targetAtPointer>) => {
+      setHoveredMinute(target.minute);
+      setHoveredCartZone(target.cart);
+      setHoveredDayTab(target.day);
     };
 
-    const handleGlobalPointerUp = (e: MouseEvent | TouchEvent) => {
-      const cur = pointerDragRef.current;
-      if (!cur) return;
+    const scrollNearEdge = () => {
+      frame = null;
+      const drag = pointerDragRef.current;
+      if (!drag) return;
+      const target = targetAtPointer(drag);
+      updatePreview(target);
+      const scroll = target.hit?.closest('[data-testid="calendar-time-grid"]');
+      if (!scroll) return;
+      const rect = scroll.getBoundingClientRect();
+      const delta = drag.currentY < rect.top + 30 ? -10 : drag.currentY > rect.bottom - 30 ? 10 : 0;
+      const oldTop = scroll.scrollTop;
+      scroll.scrollTop += delta;
+      if (scroll.scrollTop !== oldTop) frame = requestAnimationFrame(scrollNearEdge);
+    };
 
-      const clientX =
-        'clientX' in e
-          ? e.clientX
-          : ('changedTouches' in e && e.changedTouches[0]?.clientX) || cur.currentX;
-      const clientY =
-        'clientY' in e
-          ? e.clientY
-          : ('changedTouches' in e && e.changedTouches[0]?.clientY) || cur.currentY;
+    const handlePointerMove = (event: PointerEvent) => {
+      const drag = pointerDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const next = { ...drag, currentX: event.clientX, currentY: event.clientY };
+      pointerDragRef.current = next;
+      setPointerDrag(next);
+      updatePreview(targetAtPointer(next));
+      if (frame === null) frame = requestAnimationFrame(scrollNearEdge);
+    };
 
-      const elem = document.elementFromPoint(clientX, clientY);
-      const targetHour = findTargetHourFromPoint(clientX, clientY);
-      const cartEl = elem?.closest('[data-cart-dropzone], [data-cartdropzone], [data-testid*="cart-dropzone"]');
-      const dayEl = elem?.closest('[data-day-tab], [data-testid*="tab-day-"]');
-
-      if (!isUserPro) {
-        if (onUpgradePro) onUpgradePro();
-        showToast('🔒 Tính năng Kéo thả Lịch trình dành riêng cho thành viên Gói PRO!', 3000);
-        setPointerDrag(null);
-        pointerDragRef.current = null;
-        setHoveredHourSlot(null);
-        setHoveredCartZone(false);
-        setHoveredDayTab(null);
-        return;
-      }
-
-      if (cartEl) {
-        if (!isUserPro) {
-          if (onUpgradePro) onUpgradePro();
-          showToast('🔒 Tính năng Khay Giỏ Hàng dành riêng cho thành viên Gói PRO!', 3000);
-        } else if (cur.type === 'event') {
-          removeEventToStandby(cur.id, true);
-          const evTitle = (cur.item as CalendarEventItem).title || (cur.item as any).name || 'Hoạt động';
-          showToast(`✓ Đã đưa "${evTitle}" về Giỏ chờ! Bạn có thể chọn ngày khác để kéo thả lại.`, 3000);
-        }
-      } else if (targetHour !== null && !isNaN(targetHour)) {
-        if (cur.type === 'standby') {
-          const standbyItem =
-            standbyListRef.current.find((s) => s.id === cur.id) || (cur.item as StandbyPlaceItem);
-          if (standbyItem) {
-            addPlaceToCalendar(standbyItem, targetHour, true);
-            showToast(`✓ Đã đặt "${standbyItem.name}" vào ${targetHour < 10 ? '0' + targetHour : targetHour}:00!`, 3000);
-          }
-        } else if (cur.type === 'event') {
-          const nextEvents = eventsRef.current.map((ev) =>
-            ev.id === cur.id ? { ...ev, startHour: targetHour, dayNumber: activeDayRef.current } : ev
-          );
-          setEvents(nextEvents);
-          eventsRef.current = nextEvents;
-          if (eventsChangeDebouncerRef.current) {
-            clearTimeout(eventsChangeDebouncerRef.current);
-            eventsChangeDebouncerRef.current = null;
-          }
-          const movedEv = nextEvents.find((e) => e.id === cur.id);
-          onEventsChange?.(nextEvents);
-          onEventDelta?.({
-            type: 'move_event',
-            eventId: cur.id,
-            placeId: movedEv?.placeId,
-            dayNumber: activeDayRef.current,
-            startHour: targetHour,
-            startMinute: movedEv?.startMinute || 0,
-            durationMinutes: movedEv?.durationMinutes,
-            timestamp: Date.now(),
-          });
-          notifyChanges(nextEvents, standbyListRef.current);
-          const evTitle = (cur.item as CalendarEventItem).title || (cur.item as any).name || 'Hoạt động';
-          showToast(`✓ Đã chuyển "${evTitle}" sang ${targetHour < 10 ? '0' + targetHour : targetHour}:00!`, 3000);
-        }
-      } else if (dayEl) {
-        let targetDay: number | null = null;
-        const dStr = dayEl.getAttribute('data-day-tab');
-        if (dStr) targetDay = parseInt(dStr, 10);
-        else {
-          const tid = dayEl.getAttribute('data-testid') || '';
-          const m = tid.match(/tab-day-(\d+)/);
-          if (m) targetDay = parseInt(m[1], 10);
-        }
-
-        if (targetDay !== null && !isNaN(targetDay)) {
-          if (cur.type === 'event') {
-            const nextEvents = eventsRef.current.map((ev) =>
-              ev.id === cur.id ? { ...ev, dayNumber: targetDay! } : ev
-            );
-            setEvents(nextEvents);
-            eventsRef.current = nextEvents;
-            if (eventsChangeDebouncerRef.current) {
-              clearTimeout(eventsChangeDebouncerRef.current);
-              eventsChangeDebouncerRef.current = null;
-            }
-            const movedEv = nextEvents.find((e) => e.id === cur.id);
-            onEventsChange?.(nextEvents);
-            onEventDelta?.({
-              type: 'move_event',
-              eventId: cur.id,
-              placeId: movedEv?.placeId,
-              dayNumber: targetDay!,
-              startHour: movedEv?.startHour || 8,
-              startMinute: movedEv?.startMinute || 0,
-              durationMinutes: movedEv?.durationMinutes,
-              timestamp: Date.now(),
-            });
-            notifyChanges(nextEvents, standbyListRef.current);
-            const evTitle = (cur.item as CalendarEventItem).title || (cur.item as any).name || 'Hoạt động';
-            showToast(`✓ Đã chuyển "${evTitle}" sang Ngày ${targetDay}!`, 3000);
-          } else if (cur.type === 'standby') {
-            const standbyItem =
-              standbyListRef.current.find((s) => s.id === cur.id) || (cur.item as StandbyPlaceItem);
-            if (standbyItem) {
-              const usedHours = new Set(
-                eventsRef.current
-                  .filter((ev) => Number(ev.dayNumber) === Number(targetDay))
-                  .map((e) => e.startHour)
-              );
-              let hour = 9;
-              for (let h = 8; h <= 23; h++) {
-                if (!usedHours.has(h)) {
-                  hour = h;
-                  break;
-                }
-              }
-              const newEvent: CalendarEventItem = {
-                id: `ev-${standbyItem.id}-${Date.now()}`,
-                placeId: standbyItem.id,
-                title: standbyItem.name,
-                category: standbyItem.category,
-                address: standbyItem.address,
-                lat: standbyItem.lat,
-                lng: standbyItem.lng,
-                cost: standbyItem.cost,
-                dayNumber: targetDay,
-                startHour: hour,
-                startMinute: 0,
-                durationMinutes: standbyItem.suggestedDuration || 90,
-                partner_id: standbyItem.partner_id,
-                is_partner: standbyItem.is_partner,
-                is_pro_partner: standbyItem.is_pro_partner,
-                pro_badge: standbyItem.pro_badge,
-                i18n: standbyItem.i18n,
-                location_verified: standbyItem.location_verified,
-                coordinate_source: standbyItem.coordinate_source,
-                opening_hours: standbyItem.opening_hours,
-                original_price: standbyItem.original_price,
-              };
-
-              const nextEvents = [...eventsRef.current, newEvent];
-              const nextStandby = standbyListRef.current.filter((s) => s.id !== standbyItem.id);
-
-              setEvents(nextEvents);
-              eventsRef.current = nextEvents;
-              if (eventsChangeDebouncerRef.current) {
-                clearTimeout(eventsChangeDebouncerRef.current);
-                eventsChangeDebouncerRef.current = null;
-              }
-              onEventsChange?.(nextEvents);
-              setStandbyList(nextStandby);
-              standbyListRef.current = nextStandby;
-              setActiveDay(targetDay);
-              activeDayRef.current = targetDay;
-              notifyChanges(nextEvents, nextStandby);
-              onEventDelta?.({
-                type: 'assign_standby',
-                event: newEvent,
-                placeId: standbyItem.id,
-                timestamp: Date.now(),
-              });
-              showToast(`✓ Đã chuyển "${standbyItem.name}" vào Ngày ${targetDay}!`, 3000);
+    const finishDrag = (cancelled: boolean, event?: PointerEvent) => {
+      const drag = pointerDragRef.current;
+      if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+      const x = event?.clientX ?? drag.currentX;
+      const y = event?.clientY ?? drag.currentY;
+      const actions = dragActions.current;
+      const title = 'title' in drag.item ? drag.item.title : drag.item.name;
+      let committed = false;
+      if (!cancelled && actions.canEdit && Math.hypot(x - drag.startX, y - drag.startY) >= (drag.type === 'resize' ? 1 : 3)) {
+        const { cart, day, minute, timelineDay } = targetAtPointer({ ...drag, currentX: x, currentY: y });
+        if (drag.type === 'resize') {
+          const item = drag.item as CalendarEventItem;
+          if (minute !== null) committed = actions.moveEventToMinute(item.id, eventStart(item), item.dayNumber, minute - eventStart(item));
+        } else if (cart && drag.type === 'event') {
+          actions.removeEventToStandby(drag.id, true);
+          committed = true;
+          showToast('✓ Đã đưa "' + title + '" về Giỏ chờ!');
+        } else if (minute !== null || day !== null) {
+          const targetDay = day ?? timelineDay ?? activeDayRef.current;
+          if (drag.type === 'event') {
+            const item = drag.item as CalendarEventItem;
+            committed = actions.moveEventToMinute(drag.id, minute ?? eventStart(item), targetDay);
+          } else {
+            const item = standbyListRef.current.find((place) => place.id === drag.id);
+            const added = item && actions.addPlaceToCalendar(item, minute ?? undefined, true, targetDay);
+            if (added) {
+              committed = true;
+              if (day !== null) setActiveDay(targetDay);
+              showToast('✓ Đã xếp "' + title + '" lúc ' + formatCalendarTime(eventStart(added)) + ' · Ngày ' + targetDay + '!');
             }
           }
         }
       }
 
-      const dragItemTitle = (cur.item as any)?.title || (cur.item as any)?.name;
-
-      setPointerDrag(null);
       pointerDragRef.current = null;
-      setHoveredHourSlot(null);
+      setPointerDrag(null);
+      setHoveredMinute(null);
       setHoveredCartZone(false);
       setHoveredDayTab(null);
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
 
-      // Apply pending patch nếu có (nhận được trong lúc đang kéo) bằng Smart Merge
-      if (pendingPatchRef.current) {
-        const { events: pendingEvents } = pendingPatchRef.current;
-        setEvents((prev) => {
-          const incomingMap = new Map(pendingEvents.map((e) => [e.placeId || e.id, e]));
-          const next = prev.map((ev) => {
-            const key = ev.placeId || ev.id;
-            const incoming = incomingMap.get(key);
-            if (!incoming) return ev;
-            if (
-              incoming.dayNumber !== ev.dayNumber ||
-              incoming.startHour !== ev.startHour ||
-              incoming.startMinute !== ev.startMinute
-            ) {
-              return {
-                ...ev,
-                dayNumber: incoming.dayNumber,
-                startHour: incoming.startHour,
-                startMinute: incoming.startMinute,
-                durationMinutes: incoming.durationMinutes || ev.durationMinutes,
-              };
-            }
-            return ev;
+      const pending = pendingPatchRef.current;
+      pendingPatchRef.current = null;
+      if (pending) {
+        const byPlace = new Map(pending.events.map((item) => [item.placeId || item.id, item]));
+        setEvents((previous) => {
+          const next = previous.map((item) => {
+            if (committed && (item.id === drag.id || item.placeId === drag.id)) return item;
+            const patch = byPlace.get(item.placeId || item.id);
+            return patch ? { ...item, dayNumber: patch.dayNumber, startHour: patch.startHour,
+              startMinute: patch.startMinute, durationMinutes: patch.durationMinutes || item.durationMinutes } : item;
           });
           eventsRef.current = next;
           return next;
         });
-        pendingPatchRef.current = null;
       }
-
-      if (dragItemTitle) {
-        onUserAction?.(`đã thả "${dragItemTitle}"`, 'drag_end', dragItemTitle, cur.id);
-      }
-
-      if (typeof document !== 'undefined') {
-        document.body.style.userSelect = '';
-        document.body.style.cursor = '';
-      }
+      actions.onUserAction?.('đã thả "' + title + '"', 'drag_end', title, drag.id);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
     };
 
-    window.addEventListener('pointermove', handleGlobalPointerMove);
-    window.addEventListener('pointerup', handleGlobalPointerUp);
-    window.addEventListener('pointercancel', handleGlobalPointerUp);
-    window.addEventListener('mousemove', handleGlobalPointerMove);
-    window.addEventListener('mouseup', handleGlobalPointerUp);
-    window.addEventListener('touchmove', handleGlobalPointerMove);
-    window.addEventListener('touchend', handleGlobalPointerUp);
-    window.addEventListener('touchcancel', handleGlobalPointerUp);
+    const handlePointerUp = (event: PointerEvent) => finishDrag(false, event);
+    const handlePointerCancel = (event: PointerEvent) => finishDrag(true, event);
+    const handleBlur = () => finishDrag(true);
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') finishDrag(true);
+    };
 
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('keydown', handleEscape);
     return () => {
-      window.removeEventListener('pointermove', handleGlobalPointerMove);
-      window.removeEventListener('pointerup', handleGlobalPointerUp);
-      window.removeEventListener('pointercancel', handleGlobalPointerUp);
-      window.removeEventListener('mousemove', handleGlobalPointerMove);
-      window.removeEventListener('mouseup', handleGlobalPointerUp);
-      window.removeEventListener('touchmove', handleGlobalPointerMove);
-      window.removeEventListener('touchend', handleGlobalPointerUp);
-      window.removeEventListener('touchcancel', handleGlobalPointerUp);
-      if (typeof document !== 'undefined') {
-        document.body.style.userSelect = '';
-        document.body.style.cursor = '';
-      }
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('keydown', handleEscape);
+      if (frame !== null) cancelAnimationFrame(frame);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
     };
-  }, []);
+  }, [showToast]);
 
   // Quản lý số ngày
   const handleRemoveDay = (dNum: number) => {
@@ -2349,15 +2151,15 @@ export default function GoogleCalendarWorkspace({
       }).addTo(map);
     });
 
-    const dayPlaces = ${JSON.stringify(dayPlaces)};
-    const standbyList = ${JSON.stringify(standbyCoords)};
+    const dayPlaces = ${JSON.stringify(dayPlaces.map(place => ({ ...place, displayPrice: formatPlacePrice({ estimated_cost: place.cost, original_price: place.original_price, i18n: place.i18n }) }))).replace(/</g, '\\u003c')};
+    const standbyList = ${JSON.stringify(standbyCoords.map(place => ({ ...place, displayPrice: formatPlacePrice({ estimated_cost: place.cost, original_price: place.original_price, i18n: place.i18n }) }))).replace(/</g, '\\u003c')};
     const bounds = L.latLngBounds([]);
 
     // 1. Cắm Markers các điểm của Ngày ${activeDay} theo thứ tự 1, 2, 3...
     dayPlaces.forEach((p, idx) => {
       bounds.extend([p.lat, p.lng]);
       const orderNum = idx + 1;
-      const timeStr = (p.startHour < 10 ? '0' + p.startHour : p.startHour) + ':00';
+      const timeStr = String(p.startHour).padStart(2, '0') + ':' + String(p.startMinute || 0).padStart(2, '0');
 
       const pinHtml = \`
         <div class="gmap-pin-container" onclick="parent.postMessage({ type: 'MAP_SELECT_EVENT', eventId: '\${p.id}' }, '*')">
@@ -2377,7 +2179,7 @@ export default function GoogleCalendarWorkspace({
         popupAnchor: [0, -50]
       });
 
-      const costStr = Number(p.cost || 0).toLocaleString('vi-VN') + 'đ';
+      const costStr = p.displayPrice;
       L.marker([p.lat, p.lng], { icon })
         .addTo(map)
         .bindPopup(\`
@@ -2409,7 +2211,7 @@ export default function GoogleCalendarWorkspace({
         popupAnchor: [0, -14]
       });
 
-      const costStr = Number(s.cost || 0).toLocaleString('vi-VN') + 'đ';
+      const costStr = s.displayPrice;
       L.marker([s.lat, s.lng], { icon })
         .addTo(map)
         .bindPopup(\`
@@ -2567,152 +2369,156 @@ export default function GoogleCalendarWorkspace({
               Không gian Lập lịch & Quản lý Ngân sách ViVu
             </Text>
             <Text style={{ fontSize: 11, color: '#5F6368' }}>
-              {cityName} · {isUserPro ? 'Kéo thả thẻ hoạt động trực tiếp vào từng khung giờ hoặc dùng nút điều chỉnh' : 'Lịch trình chế độ xem. Nâng cấp Gói PRO để tự do kéo thả và sắp xếp lại khung giờ'}
+              {cityName} · {isUserPro
+                ? (isDesktop ? 'Kéo thẻ để đổi giờ, kéo mép dưới để chỉnh thời lượng' : 'Dùng nút Đổi giờ để chỉnh giờ và phút')
+                : 'Lịch trình chế độ xem. Nâng cấp Gói PRO để chỉnh giờ hoạt động'}
             </Text>
           </View>
         </View>
 
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            width: isDesktop ? undefined : '100%',
-          }}
-        >
-          {!readOnly && isOwner && onBackToCollecting && (
-            <Pressable
-              testID="btn-header-back-collecting"
-              onPress={onBackToCollecting}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: '#FFFFFF',
-                borderWidth: 1,
-                borderColor: 'rgba(27,36,32,0.18)',
-                paddingHorizontal: 12,
-                paddingVertical: 9,
-                borderRadius: 10,
-                cursor: 'pointer' as any,
-              }}
-            >
-              <Text style={{ color: '#1B2420', fontSize: 12, fontWeight: '700' }}>
-                ← Chọn thêm / bớt địa điểm vào giỏ
-              </Text>
+      </View>
+
+      {/* Day Tabs Bar */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          backgroundColor: '#FFFFFF',
+          borderBottomWidth: 1,
+          borderBottomColor: 'rgba(27,36,32,0.06)',
+          gap: 8,
+        }}
+      >
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {isDetailPage && (
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: wholeTripBudget }}
+              onPress={() => setWholeTripBudget(true)}
+              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: wholeTripBudget ? '#1A73E8' : '#F1F3F4' }}>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: wholeTripBudget ? '#FFFFFF' : '#3C4043' }}>Cả chuyến</Text>
             </Pressable>
           )}
+          {Array.from({ length: daysCount }, (_, i) => i + 1).map((dNum) => {
+            const isActive = activeDay === dNum && !wholeTripBudget;
+            const isHoveredTab = hoveredDayTab === dNum;
+            const dayEvCount = events.filter((e) => e.dayNumber === dNum).length;
 
-          {isUserPro && !readOnly && onOpenManualAdd && (
-            <Pressable
-              testID="btn-pro-add-activity"
-              onPress={onOpenManualAdd}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: '#E6F4EA',
-                borderWidth: 1,
-                borderColor: '#137333',
-                paddingHorizontal: 13,
-                paddingVertical: 9,
-                borderRadius: 10,
-                cursor: 'pointer' as any,
-              }}
-            >
-              <Plus size={14} color="#137333" />
-              <Text style={{ color: '#137333', fontSize: 12, fontWeight: '700' }}>
-                Thêm hoạt động
-              </Text>
-            </Pressable>
-          )}
-
-          {onSave && (
-            !isUserPro ? (
-              isOwner ? (
+            return (
+              <View
+                key={dNum}
+                testID={`tab-day-${dNum}`}
+                // @ts-ignore
+                data-day-tab={dNum}
+                {...({ dataSet: { dayTab: String(dNum) } } as any)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: isHoveredTab
+                    ? 'rgba(26,115,232,0.2)'
+                    : isActive
+                    ? '#1A73E8'
+                    : '#F1F3F4',
+                  borderRadius: 10,
+                  borderWidth: isHoveredTab ? 2 : 1,
+                  borderStyle: isHoveredTab ? 'dashed' : 'solid',
+                  borderColor: isHoveredTab ? '#1A73E8' : isActive ? '#1A73E8' : 'rgba(27,36,32,0.08)',
+                  paddingLeft: 12,
+                  paddingRight: !isDetailPage && daysCount > 1 && !readOnly ? 6 : 12,
+                  paddingVertical: 7,
+                }}
+              >
                 <Pressable
-                  testID="btn-upgrade-pro-save"
-                  onPress={onUpgradePro}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    backgroundColor: '#D4A017',
-                    paddingHorizontal: 16,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    cursor: 'pointer' as any,
-                  }}
+                  testID={`tab-day-${dNum}`}
+                  onPress={() => { setActiveDay(dNum); setWholeTripBudget(false); }}
+                  style={{ cursor: 'pointer' as any }}
                 >
-                  <Crown size={15} color="#FFFFFF" />
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
-                    Nâng cấp PRO để lưu thay đổi
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: isActive ? '#FFFFFF' : '#3C4043',
+                    }}
+                  >
+                    Ngày {dNum} ({dayEvCount})
                   </Text>
                 </Pressable>
-              ) : (
-                <View
-                  testID="btn-save-calendar-member-disabled"
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    backgroundColor: '#E5E7EB',
-                    paddingHorizontal: 16,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    opacity: 0.85,
-                  }}
-                >
-                  <Clock size={16} color="#6B7280" />
-                  <Text style={{ color: '#4B5563', fontSize: 12, fontWeight: '700' }}>
-                    ⏳ Chờ trưởng nhóm chốt & lưu chuyến đi
-                  </Text>
-                </View>
-              )
-            ) : (readOnly || (!isDetailPage && !isOwner)) ? (
-              <View
-                testID="btn-save-calendar-member-disabled"
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  backgroundColor: '#E5E7EB',
-                  paddingHorizontal: 16,
-                  paddingVertical: 9,
-                  borderRadius: 10,
-                  opacity: 0.85,
-                }}
-              >
-                <Clock size={16} color="#6B7280" />
-                <Text style={{ color: '#4B5563', fontSize: 12, fontWeight: '700' }}>
-                  {readOnly && isOwner ? '👁️ Chế độ chỉ xem' : '⏳ Chờ trưởng nhóm chốt & lưu chuyến đi'}
-                </Text>
+
+                {!isDetailPage && daysCount > 1 && !readOnly && (
+                  <Pressable
+                    onPress={() => handleRemoveDay(dNum)}
+                    style={{
+                      marginLeft: 6,
+                      padding: 2,
+                      borderRadius: 4,
+                      backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
+                      cursor: 'pointer' as any,
+                    }}
+                  >
+                    <X size={11} color={isActive ? '#FFFFFF' : '#5F6368'} />
+                  </Pressable>
+                )}
               </View>
-            ) : (
-              <Pressable
-                testID="btn-save-calendar-workspace"
-                onPress={() => onSave(events, budgetStats.totalScheduled)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  backgroundColor: '#0c77b0',
-                  paddingHorizontal: 16,
-                  paddingVertical: 9,
-                  borderRadius: 10,
-                  cursor: 'pointer' as any,
-                }}
-              >
-                <CheckCircle2 size={16} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
-                  ✓ Hoàn tất & Lưu chuyến đi
-                </Text>
-              </Pressable>
-            )
+            );
+          })}
+
+          {!isDetailPage && !readOnly && (
+            <Pressable
+              testID="btn-add-day-workspace"
+              onPress={handleAddDay}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: '#FFFFFF',
+                borderWidth: 1,
+                borderColor: '#1A73E8',
+                borderStyle: 'dashed',
+                cursor: 'pointer' as any,
+              }}
+            >
+              <Plus size={12} color="#1A73E8" />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Thêm ngày</Text>
+            </Pressable>
           )}
-        </View>
+        </ScrollView>
       </View>
+
+      {isDetailPage && (
+        <View testID="trip-budget-summary" style={{ padding: 12, gap: 8, backgroundColor: '#E8F3F7' }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <Text style={{ fontWeight: '800', color: '#0F4C5C' }}>
+              Ngân sách · {wholeTripBudget ? 'Cả chuyến' : 'Ngày ' + activeDay}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {canEditBudget !== false && (
+                <Pressable testID="btn-record-expense-header" accessibilityRole="button" onPress={() => openAddExpenseModal(activeDay)}
+                  style={{ padding: 7, borderRadius: 8, backgroundColor: '#137333' }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>+ Ghi chi tiêu</Text>
+                </Pressable>
+              )}
+              <Pressable testID="btn-open-expense-logs-header" accessibilityRole="button" onPress={() => setShowExpenseLogModal(true)}
+                style={{ padding: 7, borderRadius: 8, backgroundColor: '#FFFFFF' }}>
+                <Text style={{ color: '#0F4C5C', fontSize: 12, fontWeight: '700' }}>Nhật ký ({expenseLogs.length})</Text>
+              </Pressable>
+            </View>
+          </View>
+          <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+            {[{ key: 'total', label: 'Tổng', ...budgetSummary }, ...budgetSummary.categories].map(row => (
+              <View key={row.key} style={{ minWidth: 132, padding: 8, borderRadius: 8, backgroundColor: '#FFFFFF', gap: 2 }}>
+                <Text style={{ color: '#0F4C5C', fontWeight: '800', fontSize: 12 }}>{row.label}</Text>
+                {wholeTripBudget && <Text style={{ fontSize: 11 }}>Dự kiến {row.planned == null ? '—' : formatPlaceCost(row.planned)}</Text>}
+                <Text style={{ fontSize: 11 }}>Ước tính {row.unknown && !row.estimate ? '—' : formatPlaceCost(row.estimate)}{row.unknown ? ' · thiếu ' + row.unknown : ''}</Text>
+                <Text style={{ fontSize: 11 }}>Đã chi {formatPlaceCost(row.spent)}</Text>
+                {wholeTripBudget && row.planned != null && <Text style={{ fontSize: 11 }}>Còn lại {formatPlaceCost(row.planned - row.spent)}</Text>}
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      )}
 
       {/* ── KHUNG CHÍNH SPLIT-VIEW (2 CỘT) ── */}
       <View
@@ -2736,108 +2542,6 @@ export default function GoogleCalendarWorkspace({
             flexDirection: 'column',
           }}
         >
-          {/* Day Tabs Bar */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              paddingHorizontal: 16,
-              paddingVertical: 10,
-              backgroundColor: '#FFFFFF',
-              borderBottomWidth: 1,
-              borderBottomColor: 'rgba(27,36,32,0.06)',
-              gap: 8,
-            }}
-          >
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {Array.from({ length: daysCount }, (_, i) => i + 1).map((dNum) => {
-                const isActive = activeDay === dNum;
-                const isHoveredTab = hoveredDayTab === dNum;
-                const dayEvCount = events.filter((e) => e.dayNumber === dNum).length;
-
-                return (
-                  <View
-                    key={dNum}
-                    testID={`tab-day-${dNum}`}
-                    // @ts-ignore
-                    data-day-tab={dNum}
-                    {...({ dataSet: { dayTab: String(dNum) } } as any)}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      backgroundColor: isHoveredTab
-                        ? 'rgba(26,115,232,0.2)'
-                        : isActive
-                        ? '#1A73E8'
-                        : '#F1F3F4',
-                      borderRadius: 10,
-                      borderWidth: isHoveredTab ? 2 : 1,
-                      borderStyle: isHoveredTab ? 'dashed' : 'solid',
-                      borderColor: isHoveredTab ? '#1A73E8' : isActive ? '#1A73E8' : 'rgba(27,36,32,0.08)',
-                      paddingLeft: 12,
-                      paddingRight: daysCount > 1 && !readOnly ? 6 : 12,
-                      paddingVertical: 7,
-                    }}
-                  >
-                    <Pressable
-                      testID={`tab-day-${dNum}`}
-                      onPress={() => setActiveDay(dNum)}
-                      style={{ cursor: 'pointer' as any }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: '800',
-                          color: isActive ? '#FFFFFF' : '#3C4043',
-                        }}
-                      >
-                        Ngày {dNum} ({dayEvCount})
-                      </Text>
-                    </Pressable>
-
-                    {daysCount > 1 && !readOnly && (
-                      <Pressable
-                        onPress={() => handleRemoveDay(dNum)}
-                        style={{
-                          marginLeft: 6,
-                          padding: 2,
-                          borderRadius: 4,
-                          backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
-                          cursor: 'pointer' as any,
-                        }}
-                      >
-                        <X size={11} color={isActive ? '#FFFFFF' : '#5F6368'} />
-                      </Pressable>
-                    )}
-                  </View>
-                );
-              })}
-
-              {!readOnly && (
-                <Pressable
-                  testID="btn-add-day-workspace"
-                  onPress={handleAddDay}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 4,
-                    paddingHorizontal: 12,
-                    paddingVertical: 7,
-                    borderRadius: 10,
-                    backgroundColor: '#FFFFFF',
-                    borderWidth: 1,
-                    borderColor: '#1A73E8',
-                    borderStyle: 'dashed',
-                    cursor: 'pointer' as any,
-                  }}
-                >
-                  <Plus size={12} color="#1A73E8" />
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Thêm ngày</Text>
-                </Pressable>
-              )}
-            </ScrollView>
-          </View>
-
           {/* Bản đồ Map View: Luôn hiển thị bản đồ trực quan Leaflet cả trên Web & Mobile Viewport */}
           <View
             testID="mobile-route-map-card"
@@ -2968,7 +2672,7 @@ export default function GoogleCalendarWorkspace({
                     }}
                   >
                     <Text style={{ fontSize: 11, color: '#5F6368', textAlign: 'center' }}>
-                      💡 Ngày {activeDay} chưa có địa điểm nào trên lịch trình. Hãy kéo thả địa điểm từ giỏ chờ hoặc bấm "+ Thêm hoạt động" để bắt đầu!
+                      Ngày {activeDay} chưa có hoạt động. Kéo địa điểm từ Giỏ chờ để xếp lịch.
                     </Text>
                   </View>
                 )}
@@ -3057,9 +2761,8 @@ export default function GoogleCalendarWorkspace({
                       Các chặng dừng chân trong ngày:
                     </Text>
                     {currentDayEvents.map((event, idx) => {
-                      const startTime = `${String(event.startHour).padStart(2, '0')}:${String(event.startMinute).padStart(2, '0')}`;
-                      const totalMin = event.startHour * 60 + event.startMinute + (event.durationMinutes || 60);
-                      const endTime = `${String(Math.floor(totalMin / 60) % 24).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+                      const startTime = formatCalendarTime(eventStart(event));
+                      const endTime = formatCalendarTime(Math.min(MINUTES_PER_DAY, eventStart(event) + event.durationMinutes));
 
                       return (
                         <View
@@ -3198,12 +2901,12 @@ export default function GoogleCalendarWorkspace({
                 >
                   <Sparkles size={12} color="#8430CE" />
                   <Text style={{ fontSize: 11, fontWeight: '800', color: '#8430CE' }}>
-                    ✨ AI tự động xếp lịch thông minh
+                    Xếp nhanh theo khoảng cách
                   </Text>
                 </Pressable>
               )}
 
-              {!readOnly && (
+              {!readOnly && !isDetailPage && !onBackToCollecting && (
                 <Pressable
                   testID="btn-open-cart-add-options-left"
                   onPress={handleLoadMoreStandbyPlaces}
@@ -3249,7 +2952,7 @@ export default function GoogleCalendarWorkspace({
                 <Text style={{ fontSize: 11, color: '#5F6368', textAlign: 'center' }}>
                   Kéo thẻ từ lịch trình thả về đây nếu bạn muốn chuyển lại giỏ chờ.
                 </Text>
-                {!readOnly && (
+                {!readOnly && !isDetailPage && !onBackToCollecting && (
                   <Pressable
                     testID="btn-open-cart-add-options-empty"
                     onPress={handleLoadMoreStandbyPlaces}
@@ -3327,7 +3030,7 @@ export default function GoogleCalendarWorkspace({
                             </View>
                           )}
                           <Text style={{ fontSize: 11, fontWeight: '800', color: '#137333' }}>
-                            {new Intl.NumberFormat('vi-VN').format(item.cost || 0)} đ
+                            {formatPlacePrice({ estimated_cost: item.cost, original_price: item.original_price, i18n: item.i18n })}
                           </Text>
                         </View>
                         <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }} numberOfLines={1}>
@@ -3422,15 +3125,41 @@ export default function GoogleCalendarWorkspace({
                 borderBottomColor: 'rgba(27,36,32,0.06)',
                 flexDirection: 'row',
                 alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
                 justifyContent: 'space-between',
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Clock size={16} color="#1A73E8" />
                 <Text style={{ fontSize: 14, fontWeight: '800', color: '#202124' }}>
-                  Lịch trình chi tiết · Ngày {activeDay}
+                  {timelineDays.length > 1 ? 'Lịch trình cả chuyến' : `Lịch trình chi tiết · Ngày ${activeDay}`}
                 </Text>
               </View>
+
+              {isUserPro && !readOnly && onOpenManualAdd && (
+                <Pressable
+                  testID="btn-pro-add-activity"
+                  onPress={() => setAddActivityOpen(true)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    backgroundColor: '#E6F4EA',
+                    borderWidth: 1,
+                    borderColor: '#137333',
+                    paddingHorizontal: 13,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    cursor: 'pointer' as any,
+                  }}
+                >
+                  <Plus size={14} color="#137333" />
+                  <Text style={{ color: '#137333', fontSize: 12, fontWeight: '700' }}>
+                    Thêm hoạt động
+                  </Text>
+                </Pressable>
+              )}
 
               {selectedPlaceToPlace && (
                 <View
@@ -3467,10 +3196,10 @@ export default function GoogleCalendarWorkspace({
                 }}
               >
                 {[
-                  { key: 'all', label: 'Tất cả (06h - 23h)' },
-                  { key: 'morning', label: 'Sáng (06h - 12h)' },
+                  { key: 'all', label: 'Cả ngày' },
+                  { key: 'morning', label: 'Sáng (00h - 12h)' },
                   { key: 'afternoon', label: 'Chiều (12h - 18h)' },
-                  { key: 'evening', label: 'Tối (18h - 23h)' },
+                  { key: 'evening', label: 'Tối (18h - 24h)' },
                 ].map((tab) => {
                   const isSelected = mobileTimeFilter === tab.key;
                   return (
@@ -3502,522 +3231,175 @@ export default function GoogleCalendarWorkspace({
               </View>
             )}
 
-            {/* Lưới thời gian trực quan (06:00 -> 23:00) */}
+            {/* Timeline: trục tung theo phút, thẻ trùng giờ chia cột */}
+            {timelineDays.length > 1 && (
+              <View style={{ marginHorizontal: 14, paddingLeft: TIMELINE_GUTTER, flexDirection: 'row' }}>
+                {timelineDays.map((day) => (
+                  <Text key={day} numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '800', color: '#0F4C5C' }}>
+                    Ngày {day}
+                  </Text>
+                ))}
+              </View>
+            )}
             <ScrollView
+              ref={timelineScroll}
               testID="calendar-time-grid"
-              nestedScrollEnabled={true}
-              scrollEnabled={isDesktop}
+              nestedScrollEnabled
               persistentScrollbar={Platform.OS === 'android'}
-              // @ts-ignore
-              data-calendar-grid="true"
-              {...({ dataSet: { calendarGrid: 'true' } } as any)}
-              style={{ flex: 1, maxHeight: isDesktop ? 520 : undefined, paddingHorizontal: 14 }}
-              contentContainerStyle={{ paddingBottom: 20 }}
-              showsVerticalScrollIndicator={isDesktop}
+              style={{ maxHeight: isDesktop ? 520 : 480, marginHorizontal: 14 }}
+              contentContainerStyle={{ paddingBottom: 18 }}
             >
-              <View
-                testID="calendar-grid-container"
-                // @ts-ignore
-                data-calendar-grid="true"
-                {...({ dataSet: { calendarGrid: 'true' } } as any)}
-                style={{ paddingVertical: 8 }}
-              >
+              <View testID="calendar-grid-container" {...({ dataSet: { timelineDays: timelineDays.join(',') } } as any)}
+                style={{ height: (lastTimelineMinute - firstTimelineMinute) * PIXELS_PER_MINUTE }}>
                 {displayedHours.map((hour) => {
-                  const hourEvents = currentDayEvents.filter((ev) => ev.startHour === hour);
-                  const isSlotHovered = hoveredHourSlot === hour;
-                  const isSlotSelected = selectedTargetHour === hour;
-
-                  const handleSlotPress = () => {
-                    if (readOnly) return;
-                    if (selectedPlaceToPlace) {
-                      addPlaceToCalendar(selectedPlaceToPlace, hour, true);
-                      showToast(`✓ Đã xếp "${selectedPlaceToPlace.name}" vào Ngày ${activeDay} lúc ${hour < 10 ? '0' + hour : hour}:00!`, 3000);
-                      setSelectedPlaceToPlace(null);
-                      setSelectedTargetHour(null);
-                    } else {
-                      setSelectedTargetHour((prev) => (prev === hour ? null : hour));
-                    }
-                  };
-
+                  const selected = selectedTargetHour === hour;
                   return (
                     <Pressable
                       key={hour}
-                      testID={`calendar-hour-row-${hour}`}
-                      // @ts-ignore
-                      data-hour={hour}
-                      data-hour-row="true"
-                      {...({ dataSet: { hour: String(hour), hourRow: 'true' } } as any)}
-                      onPress={handleSlotPress}
+                      testID={'calendar-hour-row-' + hour}
+                      accessibilityRole="button"
+                      accessibilityLabel={'Chọn ' + formatCalendarTime(hour * 60)}
+                      accessibilityState={{ selected }}
+                      disabled={readOnly || !isUserPro || timelineDays.length > 1}
+                      onPress={() => {
+                        if (selectedPlaceToPlace) {
+                          const added = addPlaceToCalendar(selectedPlaceToPlace, hour * 60, true);
+                          if (added) showToast('✓ Đã xếp "' + added.title + '" lúc ' + formatCalendarTime(eventStart(added)) + '!');
+                        } else {
+                          setSelectedTargetHour((previous) => previous === hour ? null : hour);
+                        }
+                      }}
                       style={{
+                        height: 60 * PIXELS_PER_MINUTE,
                         flexDirection: 'row',
-                        alignItems: 'flex-start',
-                        minHeight: 56,
                         borderTopWidth: 1,
-                        borderTopColor: isSlotSelected ? '#1A73E8' : isSlotHovered ? '#1A73E8' : 'rgba(27,36,32,0.08)',
-                        borderBottomWidth: isSlotSelected ? 2 : 0,
-                        borderBottomColor: isSlotSelected ? '#1A73E8' : 'transparent',
-                        borderLeftWidth: isSlotSelected ? 3 : 0,
-                        borderLeftColor: isSlotSelected ? '#1A73E8' : 'transparent',
-                        backgroundColor: isSlotSelected
-                          ? 'rgba(26,115,232,0.12)'
-                          : isSlotHovered
-                          ? 'rgba(26,115,232,0.12)'
-                          : 'transparent',
-                        paddingVertical: 4,
-                        paddingHorizontal: isSlotSelected ? 4 : 0,
-                        borderRadius: isSlotSelected ? 8 : 0,
-                        transition: 'background-color 0.15s ease',
-                        cursor: 'pointer' as any,
-                      } as any}
+                        borderColor: selected ? '#1A73E8' : '#E5E7EB',
+                        backgroundColor: selected ? '#E8F0FE' : 'transparent',
+                      }}
                     >
-                      {/* Cột mốc giờ bên trái */}
-                      <View style={{ width: 50, paddingRight: 8, paddingTop: 4 }}>
-                        <Text style={{ fontSize: 11, fontWeight: isSlotSelected ? '900' : '700', color: isSlotSelected ? '#1A73E8' : '#5F6368', textAlign: 'right' }}>
-                          {hour < 10 ? `0${hour}:00` : `${hour}:00`}
-                        </Text>
-                      </View>
-
-                      {/* Vùng nhận thả sự kiện */}
-                      <View style={{ flex: 1, paddingLeft: 8, gap: 6 }}>
-                        {selectedPlaceToPlace && (
-                          <Pressable
-                            testID={`btn-place-to-hour-${hour}`}
-                            onPress={() => {
-                              addPlaceToCalendar(selectedPlaceToPlace, hour, true);
-                              showToast(`✓ Đã xếp "${selectedPlaceToPlace.name}" vào Ngày ${activeDay} lúc ${hour < 10 ? '0' + hour : hour}:00!`, 3000);
-                              setSelectedPlaceToPlace(null);
-                              setSelectedTargetHour(null);
-                            }}
-                            style={{
-                              paddingVertical: 6,
-                              paddingHorizontal: 10,
-                              borderRadius: 8,
-                              backgroundColor: '#E8F0FE',
-                              borderWidth: 1,
-                              borderStyle: 'dashed',
-                              borderColor: '#1A73E8',
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: 6,
-                              cursor: 'pointer' as any,
-                            }}
-                          >
-                            <Plus size={13} color="#1A73E8" />
-                            <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>
-                              + Đặt "{selectedPlaceToPlace.name}" vào {hour < 10 ? `0${hour}:00` : `${hour}:00`}
-                            </Text>
-                          </Pressable>
-                        )}
-
-                        {isSlotSelected && !selectedPlaceToPlace && hourEvents.length === 0 && (
-                          <View
-                            style={{
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              gap: 6,
-                              backgroundColor: '#E8F0FE',
-                              borderWidth: 1,
-                              borderColor: '#1A73E8',
-                              borderRadius: 8,
-                              paddingHorizontal: 8,
-                              paddingVertical: 4,
-                            }}
-                          >
-                            <CheckCircle2 size={13} color="#1A73E8" />
-                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#1A73E8' }}>
-                              ✓ Đang chọn slot {hour < 10 ? `0${hour}:00` : `${hour}:00`} · Bấm nút "+ {hour < 10 ? `0${hour}:00` : `${hour}:00`}" ở giỏ chờ để gán
-                            </Text>
-                          </View>
-                        )}
-
-                        {hourEvents.length === 0 && !selectedPlaceToPlace ? (
-                          <View
-                            style={{
-                              height: 40,
-                              borderRadius: 8,
-                              borderWidth: isSlotSelected ? 1.5 : isSlotHovered ? 2 : 1,
-                              borderStyle: isSlotSelected ? 'solid' : 'dashed',
-                              borderColor: isSlotSelected ? '#1A73E8' : isSlotHovered ? '#1A73E8' : 'rgba(27,36,32,0.06)',
-                              backgroundColor: isSlotSelected ? 'rgba(26,115,232,0.08)' : isSlotHovered ? 'rgba(26,115,232,0.15)' : 'transparent',
-                              justifyContent: 'center',
-                              paddingHorizontal: 10,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                fontSize: 10,
-                                color: isSlotSelected ? '#1A73E8' : isSlotHovered ? '#1A73E8' : 'rgba(27,36,32,0.4)',
-                                fontStyle: 'italic',
-                                fontWeight: isSlotSelected || isSlotHovered ? '800' : '500',
-                              }}
-                            >
-                              {isSlotHovered
-                                ? `👉 Thả vào đây để xếp lịch lúc ${hour < 10 ? '0' + hour : hour}:00`
-                                : isSlotSelected
-                                ? `✓ Slot ${hour < 10 ? '0' + hour : hour}:00 đang sẵn sàng nhận địa điểm`
-                                : isUserPro
-                                ? '+ Trống (chạm chọn giờ này hoặc kéo thả từ giỏ)'
-                                : '+ Trống'}
-                            </Text>
-                          </View>
-                        ) : (
-                          hourEvents.map((ev) => {
-                            const colors = CATEGORY_COLORS[ev.category] || CATEGORY_COLORS.default;
-                            const isCardHighlighted = highlightedEventId === ev.id;
-
-                            return (
-                              <View
-                                key={ev.id}
-                                testID={`calendar-event-card-${ev.id}`}
-                                // @ts-ignore
-                                onPointerDown={(e: any) => {
-                                  if (readOnly || !isUserPro) return;
-                                  if (e?.target?.closest?.('button, [role="button"], a, [data-no-drag], [data-testid^="btn-"]')) return;
-                                  handleStartPointerDrag(ev, 'event', e);
-                                }}
-                                style={{
-                                  backgroundColor: colors.bg,
-                                  borderLeftWidth: 4,
-                                  borderLeftColor: colors.border,
-                                  borderRadius: 10,
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 10,
-                                  flexDirection: isDesktop ? 'row' : 'column',
-                                  alignItems: isDesktop ? 'center' : 'stretch',
-                                  justifyContent: 'space-between',
-                                  gap: isDesktop ? 8 : 6,
-                                  borderWidth: isCardHighlighted ? 1.5 : 1,
-                                  borderColor: isCardHighlighted ? '#1A73E8' : 'rgba(0,0,0,0.06)',
-                                  boxShadow: isCardHighlighted
-                                    ? '0 0 0 2px #1A73E8, 0 4px 12px rgba(26,115,232,0.35)'
-                                    : ('0 2px 6px rgba(0,0,0,0.05)' as any),
-                                  cursor: (readOnly || !isUserPro) ? 'default' : ('grab' as any),
-                                }}
-                              >
-                                {isDesktop ? (
-                                  /* ── DESKTOP LAYOUT (Ngang gọn gàng với Drag Grip) ── */
-                                  <>
-                                    <View style={{ flex: 1, paddingRight: 8 }}>
-                                      {(() => {
-                                        const currentLocked = lockedItemsRef.current || lockedItems;
-                                        const lockUserId = currentLocked
-                                          ? (currentLocked[ev.id] || (ev.id ? currentLocked[String(ev.id)] : null) || ((ev as any).item_id ? currentLocked[(ev as any).item_id] : null) || currentLocked[ev.title])
-                                          : null;
-                                        const members = onlineMembersRef.current || onlineMembers;
-                                        const lockUserName = lockUserId ? (members?.find((m: any) => m.user_id === lockUserId)?.display_name || 'Thành viên') : null;
-                                        return lockUserName ? (
-                                          <View
-                                            testID={`lock-badge-${ev.id}`}
-                                            style={{
-                                              flexDirection: 'row',
-                                              alignItems: 'center',
-                                              gap: 3,
-                                              paddingHorizontal: 6,
-                                              paddingVertical: 2,
-                                              borderRadius: 6,
-                                              backgroundColor: '#FEF3C7',
-                                              borderWidth: 1,
-                                              borderColor: '#F59E0B',
-                                              marginBottom: 4,
-                                              alignSelf: 'flex-start',
-                                            }}
-                                          >
-                                            <Lock size={10} color="#D97706" />
-                                            <Text style={{ fontSize: 9, fontWeight: '800', color: '#B45309' }}>
-                                              {lockUserName} đang giữ
-                                            </Text>
-                                          </View>
-                                        ) : null;
-                                      })()}
-
-                                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                        <Text style={{ fontSize: 13 }}>{colors.emoji}</Text>
-                                        <Text style={{ fontSize: 13, fontWeight: '800', color: '#1B2420', flex: 1 }} numberOfLines={1}>
-                                          {ev.title}
-                                        </Text>
-                                        {Boolean(ev.partner_id || ev.is_pro_partner || ev.is_partner) && (
-                                          <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 4, borderWidth: 1, borderColor: '#F59E0B' }}>
-                                            <Text style={{ fontSize: 8.5, fontWeight: '800', color: '#B45309' }}>Dữ liệu Pro</Text>
-                                          </View>
-                                        )}
-                                      </View>
-
-                                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                                        <Text style={{ fontSize: 10.5, color: '#5F6368' }}>
-                                          {ev.startHour < 10 ? `0${ev.startHour}:00` : `${ev.startHour}:00`} · {ev.durationMinutes} phút
-                                        </Text>
-                                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.text }}>
-                                          {Number(ev.cost).toLocaleString('vi-VN')}đ
-                                        </Text>
-                                        {canEditBudget !== false && (
-                                          <Pressable
-                                            testID={`btn-record-expense-ev-${ev.id}`}
-                                            onPress={() => openAddExpenseModal(ev.dayNumber, ev.id)}
-                                            style={{
-                                              flexDirection: 'row',
-                                              alignItems: 'center',
-                                              gap: 3,
-                                              paddingHorizontal: 6,
-                                              paddingVertical: 2,
-                                              borderRadius: 6,
-                                              backgroundColor: 'rgba(26,115,232,0.08)',
-                                            }}
-                                          >
-                                            <DollarSign size={10} color="#1A73E8" />
-                                            <Text style={{ fontSize: 9, fontWeight: '700', color: '#1A73E8' }}>+ Ghi tiền</Text>
-                                          </Pressable>
-                                        )}
-                                      </View>
-                                    </View>
-
-                                    {!readOnly && isUserPro && (
-                                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                        <Pressable
-                                          testID={`btn-shift-up-${ev.id}`}
-                                          onPress={() => moveEventHour(ev.id, -1)}
-                                          style={{ padding: 6, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.06)' }}
-                                        >
-                                          <ArrowUp size={14} color="#3C4043" />
-                                        </Pressable>
-                                        <Pressable
-                                          testID={`btn-shift-down-${ev.id}`}
-                                          onPress={() => moveEventHour(ev.id, 1)}
-                                          style={{ padding: 6, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.06)' }}
-                                        >
-                                          <ArrowDown size={14} color="#3C4043" />
-                                        </Pressable>
-                                        <Pressable
-                                          testID={`btn-return-to-cart-${ev.id}`}
-                                          onPress={() => removeEventToStandby(ev.id, true)}
-                                          style={{ paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6, backgroundColor: '#FEF3C7' }}
-                                        >
-                                          <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#B45309' }}>Về giỏ</Text>
-                                        </Pressable>
-                                        <Pressable
-                                          testID={`btn-remove-to-cart-${ev.id}`}
-                                          onPress={() => removeEventToStandby(ev.id)}
-                                          style={{ padding: 4, borderRadius: 6, backgroundColor: 'rgba(197,34,31,0.08)' }}
-                                        >
-                                          <Trash2 size={13} color="#C5221F" />
-                                        </Pressable>
-                                        <View style={{ padding: 4, cursor: 'grab' as any }}>
-                                          <GripVertical size={14} color="#80868B" />
-                                        </View>
-                                      </View>
-                                    )}
-                                  </>
-                                ) : (
-                                  /* ── MOBILE LAYOUT (Dọc sắc nét, cân đối, chuẩn UX điện thoại) ── */
-                                  <>
-                                    {/* Dòng 1: Emoji + Tên địa điểm + Nút Thao tác Giỏ/Xóa */}
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
-                                        <Text style={{ fontSize: 14 }}>{colors.emoji}</Text>
-                                        <Text
-                                          style={{
-                                            fontSize: 13,
-                                            fontWeight: '800',
-                                            color: '#1B2420',
-                                            flex: 1,
-                                          }}
-                                          numberOfLines={1}
-                                        >
-                                          {ev.title}
-                                        </Text>
-                                        {Boolean(ev.partner_id || ev.is_pro_partner || ev.is_partner) && (
-                                          <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 4, borderWidth: 1, borderColor: '#F59E0B' }}>
-                                            <Text style={{ fontSize: 8.5, fontWeight: '800', color: '#B45309' }}>Pro</Text>
-                                          </View>
-                                        )}
-                                      </View>
-
-                                      {!readOnly && isUserPro && (
-                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                                          <Pressable
-                                            testID={`btn-return-to-cart-${ev.id}`}
-                                            onPress={() => {
-                                              removeEventToStandby(ev.id, true);
-                                              showToast(`✓ Đã đưa "${ev.title}" về Giỏ chờ!`, 3000);
-                                            }}
-                                            style={{
-                                              flexDirection: 'row',
-                                              alignItems: 'center',
-                                              gap: 3,
-                                              paddingHorizontal: 7,
-                                              paddingVertical: 3.5,
-                                              borderRadius: 6,
-                                              backgroundColor: '#FEF3C7',
-                                              borderWidth: 1,
-                                              borderColor: '#FDE68A',
-                                            }}
-                                          >
-                                            <CornerUpLeft size={10} color="#B45309" />
-                                            <Text style={{ fontSize: 10, fontWeight: '800', color: '#B45309' }}>Về giỏ</Text>
-                                          </Pressable>
-
-                                          <Pressable
-                                            testID={`btn-remove-to-cart-${ev.id}`}
-                                            onPress={() => removeEventToStandby(ev.id)}
-                                            style={{
-                                              padding: 5,
-                                              borderRadius: 6,
-                                              backgroundColor: 'rgba(197,34,31,0.08)',
-                                            }}
-                                          >
-                                            <Trash2 size={13} color="#C5221F" />
-                                          </Pressable>
-                                        </View>
-                                      )}
-                                    </View>
-
-                                    {/* Dòng 2: Mốc giờ + Chi phí + Ghi tiền */}
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                          <Clock size={11} color="#5F6368" />
-                                          <Text style={{ fontSize: 11, fontWeight: '600', color: '#5F6368' }}>
-                                            {ev.startHour < 10 ? `0${ev.startHour}:00` : `${ev.startHour}:00`} · {ev.durationMinutes}p
-                                          </Text>
-                                        </View>
-                                        <Text style={{ fontSize: 11, fontWeight: '800', color: colors.text }}>
-                                          {Number(ev.cost).toLocaleString('vi-VN')}đ
-                                        </Text>
-                                      </View>
-
-                                      {/* Nút Ghi tiền ngang chuẩn đẹp */}
-                                      {eventExpenseMap[ev.id] && eventExpenseMap[ev.id].total > 0 ? (
-                                        <Pressable
-                                          testID={`btn-edit-expense-ev-${ev.id}`}
-                                          onPress={() => openEditExpenseLog(eventExpenseMap[ev.id].logs[0])}
-                                          style={{
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            gap: 3,
-                                            paddingHorizontal: 8,
-                                            paddingVertical: 3.5,
-                                            borderRadius: 6,
-                                            backgroundColor: '#E6F4EA',
-                                            borderWidth: 1,
-                                            borderColor: '#A8DAB5',
-                                          }}
-                                        >
-                                          <Check size={10} color="#137333" />
-                                          <Text style={{ fontSize: 10, fontWeight: '800', color: '#137333' }}>
-                                            Đã chi: {(eventExpenseMap[ev.id].total / 1000).toLocaleString('vi-VN')}k (Sửa)
-                                          </Text>
-                                        </Pressable>
-                                      ) : (
-                                        canEditBudget !== false && (
-                                          <Pressable
-                                            testID={`btn-record-expense-ev-${ev.id}`}
-                                            onPress={() => openAddExpenseModal(ev.dayNumber, ev.id)}
-                                            style={{
-                                              flexDirection: 'row',
-                                              alignItems: 'center',
-                                              gap: 3,
-                                              paddingHorizontal: 8,
-                                              paddingVertical: 3.5,
-                                              borderRadius: 6,
-                                              backgroundColor: 'rgba(26,115,232,0.08)',
-                                              borderWidth: 1,
-                                              borderColor: 'rgba(26,115,232,0.2)',
-                                            }}
-                                          >
-                                            <DollarSign size={10} color="#1A73E8" />
-                                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#1A73E8' }}>
-                                              + Ghi tiền
-                                            </Text>
-                                          </Pressable>
-                                        )
-                                      )}
-                                    </View>
-
-                                    {/* Dòng 3: Thanh điều khiển đổi mốc giờ trên Mobile */}
-                                    {!readOnly && isUserPro && (
-                                      <View
-                                        style={{
-                                          flexDirection: 'row',
-                                          alignItems: 'center',
-                                          justifyContent: 'space-between',
-                                          marginTop: 6,
-                                          paddingTop: 8,
-                                          borderTopWidth: 1,
-                                          borderTopColor: 'rgba(0,0,0,0.06)',
-                                        }}
-                                      >
-                                        <Pressable
-                                          testID={`btn-move-earlier-${ev.id}`}
-                                          disabled={ev.startHour <= 6}
-                                          onPress={() => moveEventHour(ev.id, -1)}
-                                          style={{
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            gap: 3,
-                                            paddingHorizontal: 9,
-                                            paddingVertical: 4.5,
-                                            borderRadius: 8,
-                                            backgroundColor: ev.startHour <= 6 ? '#F1F3F4' : '#EFF6FF',
-                                            opacity: ev.startHour <= 6 ? 0.35 : 1,
-                                          }}
-                                        >
-                                          <ArrowUp size={11} color="#1D4ED8" />
-                                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#1D4ED8' }}>Sớm 1h</Text>
-                                        </Pressable>
-
-                                        <Pressable
-                                          testID={`btn-pick-hour-${ev.id}`}
-                                          onPress={() => setMovingEvent(ev)}
-                                          style={{
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            gap: 4,
-                                            paddingHorizontal: 12,
-                                            paddingVertical: 4.5,
-                                            borderRadius: 8,
-                                            backgroundColor: '#FEF3C7',
-                                            borderWidth: 1,
-                                            borderColor: '#FDE68A',
-                                          }}
-                                        >
-                                          <Clock size={11} color="#B45309" />
-                                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#B45309' }}>
-                                            Đổi mốc giờ
-                                          </Text>
-                                        </Pressable>
-
-                                        <Pressable
-                                          testID={`btn-move-later-${ev.id}`}
-                                          disabled={ev.startHour >= 23}
-                                          onPress={() => moveEventHour(ev.id, 1)}
-                                          style={{
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            gap: 3,
-                                            paddingHorizontal: 9,
-                                            paddingVertical: 4.5,
-                                            borderRadius: 8,
-                                            backgroundColor: ev.startHour >= 23 ? '#F1F3F4' : '#EFF6FF',
-                                            opacity: ev.startHour >= 23 ? 0.35 : 1,
-                                          }}
-                                        >
-                                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#1D4ED8' }}>Muộn 1h</Text>
-                                          <ArrowDown size={11} color="#1D4ED8" />
-                                        </Pressable>
-                                      </View>
-                                    )}
-                                  </>
-                                )}
-                              </View>
-                            );
-                          })
-                        )}
+                      <Text style={{ width: TIMELINE_GUTTER, paddingTop: 4, fontSize: 11, color: '#5F6368' }}>
+                        {formatCalendarTime(hour * 60)}
+                      </Text>
+                      <View style={{ flex: 1, borderLeftWidth: 1, borderColor: '#E5E7EB' }}>
+                        <View style={{ top: 30 * PIXELS_PER_MINUTE, borderTopWidth: 1, borderColor: '#F0F1F2' }} />
                       </View>
                     </Pressable>
                   );
                 })}
+
+                <View pointerEvents="box-none" style={{ position: 'absolute', left: TIMELINE_GUTTER, top: 0, right: 0, bottom: 0 }}>
+                  {timelineTiles.map(({ event, start, end, lane, laneCount, dayIndex }) => {
+                    const colors = CATEGORY_COLORS[event.category] || CATEGORY_COLORS.default;
+                    const resizing = pointerDrag?.type === 'resize' && pointerDrag.id === event.id && hoveredMinute !== null;
+                    const height = ((resizing ? hoveredMinute : end) - start) * PIXELS_PER_MINUTE;
+                    const startTime = formatCalendarTime(eventStart(event));
+                    const endTime = formatCalendarTime(resizing ? hoveredMinute : Math.min(MINUTES_PER_DAY, eventStart(event) + event.durationMinutes));
+                    const lockUserId = getLockUser(event);
+                    const lockName = lockUserId && (onlineMembersRef.current?.find((member) => member.user_id === lockUserId)?.display_name || 'Thành viên');
+                    const canMove = !readOnly && isUserPro && !lockUserId;
+                    const canOpenActions = canMove || (canEditBudget !== false && height < 58);
+                    const showMoveLabel = canMove && laneCount < (isDesktop ? 3 : 2) && height >= 24;
+                    const expense = eventExpenseMap[event.id];
+                    const highlighted = highlightedEventId === event.id;
+
+                    return (
+                      <View
+                        key={event.id}
+                        testID={'calendar-event-card-' + event.id}
+                        // @ts-ignore react-native-web pointer events
+                        onPointerDown={(pointer: React.PointerEvent<HTMLElement>) => {
+                          if ((pointer.target as HTMLElement).closest?.('button, [role="button"], a')) return;
+                          handleStartPointerDrag(event, 'event', pointer);
+                        }}
+                        style={{
+                          position: 'absolute',
+                          top: (start - firstTimelineMinute) * PIXELS_PER_MINUTE,
+                          left: (dayIndex + lane / laneCount) * 100 / timelineDays.length + '%',
+                          width: 100 / (laneCount * timelineDays.length) + '%',
+                          height,
+                          paddingRight: 3,
+                          cursor: canMove && isDesktop ? 'grab' : 'default',
+                        } as any}
+                      >
+                        <View style={{
+                          flex: 1, minWidth: 0, backgroundColor: colors.bg, borderRadius: 7,
+                          borderLeftWidth: 3, borderLeftColor: colors.border, overflow: 'hidden',
+                          paddingHorizontal: 5,
+                          borderWidth: highlighted ? 2 : 0, borderColor: '#1A73E8',
+                        }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 18,
+                            paddingRight: canOpenActions ? (showMoveLabel ? 52 : 13) : 0 }}>
+                            <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
+                              {event.title}
+                            </Text>
+                            {lockName && (
+                              <View testID={'lock-badge-' + event.id} accessible accessibilityLabel={lockName + ' đang giữ'}>
+                                <Lock size={12} color="#B45309" />
+                              </View>
+                            )}
+                            {Boolean(event.partner_id || event.is_pro_partner || event.is_partner) && laneCount < 3 && height >= 30 && (
+                              <Text style={{ color: '#B45309', fontSize: 9, fontWeight: '700' }}>Pro</Text>
+                            )}
+                          </View>
+                          <Text numberOfLines={1} style={{ fontSize: 10, color: colors.text, fontWeight: '600' }}>
+                            {startTime} – {endTime} · {formatPlaceCost(event.cost)}
+                          </Text>
+                          {height >= 58 && canEditBudget !== false && (
+                            <Pressable
+                              accessibilityRole="button"
+                              testID={(expense?.total ? 'btn-edit-expense-ev-' : 'btn-record-expense-ev-') + event.id}
+                              onPress={() => expense?.total ? openEditExpenseLog(expense.logs[0]) : openAddExpenseModal(event.dayNumber, event.id)}
+                              style={{ alignSelf: 'flex-start', paddingVertical: 3 }}
+                            >
+                              <Text numberOfLines={1} style={{ color: '#1A73E8', fontWeight: '700', fontSize: 10 }}>
+                                {expense?.total ? 'Đã chi ' + expense.total.toLocaleString('vi-VN') + 'đ' : '+ Ghi tiền'}
+                              </Text>
+                            </Pressable>
+                          )}
+                        </View>
+                        {canOpenActions && (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={(canMove ? 'Đổi giờ ' : 'Chi tiêu ') + event.title}
+                            testID={'btn-pick-hour-' + event.id}
+                            onPress={() => openMoveDialog(event)}
+                            hitSlop={height < 20 ? { top: 3, bottom: 3, left: 2, right: 2 } : undefined}
+                            style={{ position: 'absolute', top: 0, right: 5, height: Math.min(20, height),
+                              paddingHorizontal: 3, backgroundColor: colors.bg, flexDirection: 'row', alignItems: 'center', gap: 2 }}
+                          >
+                            {canMove ? <Clock size={12} color={colors.text} /> : <DollarSign size={12} color={colors.text} />}
+                            {showMoveLabel && (
+                              <Text style={{ color: colors.text, fontSize: 10, fontWeight: '800' }}>Đổi giờ</Text>
+                            )}
+                          </Pressable>
+                        )}
+                        {canMove && isDesktop && (
+                          <View
+                            testID={'resize-event-' + event.id}
+                            // @ts-ignore react-native-web pointer events
+                            onPointerDown={(pointer: React.PointerEvent<HTMLElement>) => {
+                              pointer.stopPropagation();
+                              handleStartPointerDrag(event, 'resize', pointer);
+                            }}
+                            style={{ position: 'absolute', left: 5, right: 6, bottom: 0, height: Math.min(7, height),
+                              alignItems: 'center', justifyContent: 'center', cursor: 'ns-resize' } as any}
+                          >
+                            <View pointerEvents="none" style={{ width: 20, height: 2, backgroundColor: colors.border, borderRadius: 2 }} />
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                  {hoveredMinute !== null && (
+                    <View pointerEvents="none" style={{
+                      position: 'absolute', top: (hoveredMinute - firstTimelineMinute) * PIXELS_PER_MINUTE,
+                      left: 0, right: 0, height: 2, backgroundColor: '#1A73E8',
+                    }} />
+                  )}
+                </View>
               </View>
             </ScrollView>
+
           </View>
 
           {/* ──────────────────────────────────────────────────────── */}
@@ -4223,7 +3605,7 @@ export default function GoogleCalendarWorkspace({
                   </View>
 
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    {!readOnly && (
+                    {!readOnly && !isDetailPage && !onBackToCollecting && (
                       <Pressable
                         testID="btn-open-cart-add-options-bottom"
                         onPress={handleLoadMoreStandbyPlaces}
@@ -4267,7 +3649,7 @@ export default function GoogleCalendarWorkspace({
                       >
                         <Sparkles size={12} color="#8430CE" />
                         <Text style={{ fontSize: 11, fontWeight: '800', color: '#8430CE' }}>
-                          ⚡ AI Tối ưu lịch trình
+                          Xếp nhanh theo khoảng cách
                         </Text>
                       </Pressable>
                     )}
@@ -4307,7 +3689,7 @@ export default function GoogleCalendarWorkspace({
                     <Text style={{ fontSize: 11, color: '#5F6368', fontWeight: '500' }}>
                       🎉 Đã xếp toàn bộ địa điểm vào Lịch trình! Kéo sự kiện từ lịch thả vào đây nếu muốn đưa lại giỏ chờ.
                     </Text>
-                    {!readOnly && (
+                    {!readOnly && !isDetailPage && !onBackToCollecting && (
                       <Pressable
                         testID="btn-load-more-standby"
                         onPress={handleLoadMoreStandbyPlaces}
@@ -4384,7 +3766,7 @@ export default function GoogleCalendarWorkspace({
                             )}
 
                             <Text style={{ fontSize: 10, fontWeight: '800', color: '#137333' }}>
-                              {Number(item.cost).toLocaleString('vi-VN')}đ
+                              {formatPlacePrice({ estimated_cost: item.cost, original_price: item.original_price, i18n: item.i18n })}
                             </Text>
                           </View>
 
@@ -4516,477 +3898,6 @@ export default function GoogleCalendarWorkspace({
               </View>
             )}
 
-            {/* 2. BẢNG NGÂN SÁCH MA TRẬN (5 HẠNG MỤC: ĂN, CF, NGHỈ NGƠI, VUI CHƠI, KHÁC, TỔNG) */}
-            <View testID="budget-matrix-container" style={{ gap: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, flexWrap: 'wrap', gap: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <DollarSign size={15} color="#137333" />
-                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#1B2420' }}>
-                    Bảng Quản lý & Đối soát Ngân sách
-                  </Text>
-                  <View
-                    testID="budget-note-travelers"
-                    style={{
-                      backgroundColor: '#E6F4EA',
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: '#CEEAD6',
-                    }}
-                  >
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#137333' }}>
-                      👥 {travelerCount || 1} người{travelerCount > 1 ? ` · ${Math.max(1, Math.ceil((travelerCount || 1) / 2))} phòng` : ''}
-                    </Text>
-                  </View>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  {canEditBudget !== false && (
-                    <Pressable
-                      testID="btn-record-expense-header"
-                      onPress={() => openAddExpenseModal(activeDay)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 5,
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: 8,
-                        backgroundColor: '#137333',
-                        cursor: 'pointer' as any,
-                      }}
-                    >
-                      <Plus size={13} color="#FFFFFF" />
-                      <Text style={{ fontSize: 11, fontWeight: '800', color: '#FFFFFF' }}>
-                        Ghi chi tiêu theo ngày
-                      </Text>
-                    </Pressable>
-                  )}
-
-                  <Pressable
-                    testID="btn-open-expense-logs-header"
-                    onPress={() => setShowExpenseLogModal(true)}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 5,
-                      paddingHorizontal: 9,
-                      paddingVertical: 5,
-                      borderRadius: 8,
-                      backgroundColor: expenseLogs.length > 0 ? '#E8F0FE' : '#F1F3F4',
-                      borderWidth: 1,
-                      borderColor: expenseLogs.length > 0 ? '#C2E7FF' : 'rgba(27,36,32,0.08)',
-                      cursor: 'pointer' as any,
-                    }}
-                  >
-                    <Clock size={12} color={expenseLogs.length > 0 ? '#1A73E8' : '#5F6368'} />
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: expenseLogs.length > 0 ? '#1A73E8' : '#5F6368' }}>
-                      📋 Nhật ký & Sửa ({expenseLogs.length})
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {!isDesktop && (
-                <Text style={{ fontSize: 10, color: '#1A73E8', fontStyle: 'italic', marginBottom: 2, paddingHorizontal: 4 }}>
-                  👉 Vuốt ngang để xem chi tiết đầy đủ 7 cột bảng đối soát
-                </Text>
-              )}
-
-              <ScrollView
-                horizontal
-                nestedScrollEnabled={true}
-                showsHorizontalScrollIndicator={true}
-                contentContainerStyle={{ minWidth: isDesktop ? '100%' : 540 }}
-              >
-                <View
-                  style={{
-                    flex: 1,
-                    minWidth: isDesktop ? '100%' : 540,
-                    backgroundColor: '#FFFFFF',
-                    borderRadius: 16,
-                    borderWidth: 1,
-                    borderColor: 'rgba(27,36,32,0.12)',
-                    overflow: 'hidden',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.04)' as any,
-                  }}
-                >
-                {/* Header Excel Bar (Yellow #FFF275) */}
-                <View
-                  style={{
-                    backgroundColor: '#FFF275',
-                    flexDirection: 'row',
-                    borderBottomWidth: 1,
-                    borderBottomColor: '#E6D759',
-                    paddingVertical: 8,
-                  }}
-                >
-                  <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                    <Text style={{ fontSize: 11, fontWeight: '900', color: '#333333', textTransform: 'uppercase' }}>
-                      Chỉ số
-                    </Text>
-                    <Text style={{ fontSize: 9, color: '#666', marginTop: 1 }}>
-                      👥 {travelerCount || 1} người{travelerCount > 1 ? ` · ${Math.max(1, Math.ceil((travelerCount || 1) / 2))} phòng` : ''}
-                    </Text>
-                  </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#137333' }}>Ăn uống</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#B06000' }}>Cà phê</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#8430CE' }}>Nghỉ ngơi</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#1A73E8' }}>Vui chơi</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#5F6368' }}>Khác</Text>
-                </View>
-                <View
-                  style={{
-                    flex: 1.2,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: '#FDE24F',
-                    borderLeftWidth: 1,
-                    borderLeftColor: '#E6D759',
-                  }}
-                >
-                  <Text style={{ fontSize: 11, fontWeight: '900', color: '#202124' }}>Tổng</Text>
-                </View>
-              </View>
-
-              {/* Hàng 1: Dự định */}
-              <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.06)', paddingVertical: 7, backgroundColor: '#FAFAFA' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#5F6368' }}>Dự kiến</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.dining / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.cafe / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.hotel / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.attraction / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.other / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1.2, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(27,36,32,0.06)' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#202124' }}>
-                    {(plannedBudget.total / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-
-              {/* Hàng 2: Ước tính lịch trình */}
-              <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.06)', paddingVertical: 7, backgroundColor: '#FFFFFF' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Ước tính</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.dining / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.cafe / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.hotel / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.attraction / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.other / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1.2, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(27,36,32,0.06)', backgroundColor: '#E8F0FE' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '900', color: '#1A73E8' }}>
-                    {(budgetStats.estimated.total / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-
-              {/* Hàng 3: Đã dùng (Người dùng nhập chi tiêu thực tế theo từng ngày & địa điểm) */}
-              <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.06)', paddingVertical: 7, backgroundColor: '#FFFFFF' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '700', color: totalActual > 0 ? '#137333' : '#5F6368' }}>
-                    Đã chi
-                  </Text>
-                  <Pressable
-                    testID="btn-open-expense-logs-row"
-                    onPress={() => setShowExpenseLogModal(true)}
-                    style={{
-                      paddingHorizontal: 4,
-                      paddingVertical: 2,
-                      borderRadius: 4,
-                      backgroundColor: expenseLogs.length > 0 ? '#E8F0FE' : '#F1F3F4',
-                      cursor: 'pointer' as any,
-                    }}
-                    accessibilityLabel="Xem lịch sử ghi chép & sửa sai"
-                  >
-                    <Clock size={10} color={expenseLogs.length > 0 ? '#1A73E8' : '#80868B'} />
-                  </Pressable>
-                </View>
-
-                {/* Ăn */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-dining"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'dining') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.dining > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.dining > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.dining > 0 ? '800' : '600',
-                        color: actualExpenses.dining > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.dining > 0 ? `${(actualExpenses.dining / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Cafe */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-cafe"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'cafe') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.cafe > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.cafe > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.cafe > 0 ? '800' : '600',
-                        color: actualExpenses.cafe > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.cafe > 0 ? `${(actualExpenses.cafe / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Nghỉ ngơi */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-hotel"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'hotel') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.hotel > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.hotel > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.hotel > 0 ? '800' : '600',
-                        color: actualExpenses.hotel > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.hotel > 0 ? `${(actualExpenses.hotel / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Vui chơi */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-attraction"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'attraction') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.attraction > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.attraction > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.attraction > 0 ? '800' : '600',
-                        color: actualExpenses.attraction > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.attraction > 0 ? `${(actualExpenses.attraction / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Khác */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-other"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'other') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.other > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.other > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.other > 0 ? '800' : '600',
-                        color: actualExpenses.other > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.other > 0 ? `${(actualExpenses.other / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Tổng đã dùng */}
-                <View style={{ flex: 1.2, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(27,36,32,0.06)', backgroundColor: totalActual > 0 ? '#E6F4EA' : '#FFFFFF' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '900', color: totalActual > 0 ? '#137333' : '#80868B' }}>
-                    {(totalActual / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-
-              {/* Hàng 4: Còn lại (Chênh lệch Dự kiến - Thực tế đã chi hoặc Ước tính) */}
-              <View style={{ flexDirection: 'row', paddingVertical: 7, backgroundColor: '#F8F9FA' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: effectiveRemaining.total >= 0 ? '#137333' : '#C5221F' }}>
-                    Còn lại{effectiveRemaining.isActual ? '*' : ''}
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.dining >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.dining / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.cafe >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.cafe / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.hotel >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.hotel / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.attraction >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.attraction / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.other >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.other / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View
-                  style={{
-                    flex: 1.2,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderLeftWidth: 1,
-                    borderLeftColor: 'rgba(27,36,32,0.06)',
-                    backgroundColor: effectiveRemaining.total >= 0 ? '#E6F4EA' : '#FCE8E6',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '900',
-                      color: effectiveRemaining.total >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.total / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </ScrollView>
-            {effectiveRemaining.isActual && (
-              <Text style={{ fontSize: 9, color: '#137333', fontStyle: 'italic', paddingHorizontal: 4 }}>
-                *Số dư còn lại đang được tính theo chi phí thực tế đã dùng bạn đã ghi chép.
-              </Text>
-            )}
-            <Text style={{ fontSize: 9, color: '#5F6368', fontStyle: 'italic', paddingHorizontal: 4, marginTop: 3 }}>
-              💡 Ăn uống & vui chơi tính cho {travelerCount} người · Nghỉ ngơi tính theo phòng ({Math.ceil(travelerCount / 2)} phòng)
-            </Text>
-          </View>
-
             {/* ── MODAL GHI / SỬA CHI TIÊU THEO TỪNG NGÀY & ĐỊA ĐIỂM (TỰ ĐỘNG PHÂN LOẠI) ── */}
             <Modal
               visible={expenseModalOpen}
@@ -5012,7 +3923,7 @@ export default function GoogleCalendarWorkspace({
                   style={{
                     width: '100%',
                     maxWidth: 440,
-                    height: (Platform.OS === 'web' ? '78vh' : Math.min(windowHeight * 0.78, 580)) as any,
+                    height: (expenseForActivity ? Math.min(windowHeight * 0.76, 390) : Platform.OS === 'web' ? '78vh' : Math.min(windowHeight * 0.78, 580)) as any,
                     maxHeight: (Platform.OS === 'web' ? '80vh' : Math.min(windowHeight * 0.80, 600)) as any,
                     backgroundColor: '#FFFFFF',
                     borderRadius: 20,
@@ -5065,6 +3976,9 @@ export default function GoogleCalendarWorkspace({
                     nestedScrollEnabled={true}
                     scrollEventThrottle={16}
                   >
+                    {expenseForActivity ? (
+                      <Text style={{ color: '#5F6368', fontSize: 12 }}>{customPlaceName} · Ngày {selectedExpenseDay}</Text>
+                    ) : <>
                     {/* BƯỚC 1: CLICK VÔ NGÀY NÀO */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
@@ -5175,7 +4089,7 @@ export default function GoogleCalendarWorkspace({
                                             {ev.title}
                                           </Text>
                                           <Text numberOfLines={1} style={{ fontSize: 9.5, color: '#5F6368' }}>
-                                            {ev.startHour}:00 · {Number(ev.cost || 0).toLocaleString('vi-VN')}đ
+                                            {formatCalendarTime(eventStart(ev))} · {formatPlaceCost(ev.cost)}
                                           </Text>
                                         </View>
                                       </View>
@@ -5331,10 +4245,11 @@ export default function GoogleCalendarWorkspace({
                       );
                     })()}
 
+                    </>}
                     {/* BƯỚC 4: NHẬP TIỀN VÔ */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
-                        💵 Bước 4: Nhập số tiền thực tế (VND):
+                        {expenseForActivity ? 'Số tiền thực tế (VND)' : '💵 Bước 4: Nhập số tiền thực tế (VND):'}
                       </Text>
                       <TextInput
                         testID="input-expense-amount"
@@ -5786,111 +4701,125 @@ export default function GoogleCalendarWorkspace({
         </View>
       </View>
 
-      {/* Modal Đổi giờ & Đổi ngày cho Mobile */}
+      {addActivityOpen && (
+        <Modal transparent animationType="fade" onRequestClose={() => setAddActivityOpen(false)}>
+          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 12, width: '100%', maxWidth: 420 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 16, fontWeight: '800' }}>Thêm hoạt động</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setAddActivityOpen(false)}><X size={20} /></Pressable>
+              </View>
+              {[
+                { label: 'Thêm địa điểm từ link Google Maps', action: onOpenManualAdd },
+                { label: 'Thêm địa điểm từ ViVu Map', action: onBackToCollecting },
+              ].filter((option) => option.action).map(({ label, action }) => (
+                <Pressable key={label} accessibilityRole="button" onPress={() => { setAddActivityOpen(false); action?.(); }}
+                  style={{ padding: 12, borderRadius: 8, backgroundColor: '#E8F0F2' }}>
+                  <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        </Modal>
+      )}
+
       {movingEvent && (
-        <Modal
-          visible={!!movingEvent}
-          transparent={true}
-          animationType="fade"
-          onRequestClose={() => setMovingEvent(null)}
-        >
-          <View
-            style={{
-              flex: 1,
-              backgroundColor: 'rgba(0,0,0,0.5)',
-              justifyContent: 'flex-end',
-            }}
-          >
-            <View
-              style={{
-                backgroundColor: '#FFFFFF',
-                borderTopLeftRadius: 20,
-                borderTopRightRadius: 20,
-                padding: 20,
-                maxHeight: '80%',
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={{ fontSize: 16, fontWeight: '800', color: '#1B2420' }}>
-                    Chuyển mốc giờ hoạt động
-                  </Text>
-                  <Text style={{ fontSize: 12, color: '#5F6368', marginTop: 2 }} numberOfLines={1}>
-                    {movingEvent.title} (Hiện tại: {movingEvent.startHour}:00 - Ngày {movingEvent.dayNumber})
+        <Modal transparent animationType="fade" onRequestClose={() => setMovingEvent(null)}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: isDesktop ? 'center' : 'flex-end', alignItems: 'center' }}>
+            <View style={{ width: '100%', maxWidth: 420, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 16, fontWeight: '800', color: '#1B2420' }} numberOfLines={2}>{movingEvent.title}</Text>
+                  <Text style={{ fontSize: 12, color: '#5F6368' }}>
+                    {formatCalendarTime(eventStart(movingEvent))} · Ngày {movingEvent.dayNumber} · {movingEvent.durationMinutes} phút
                   </Text>
                 </View>
-                <Pressable onPress={() => setMovingEvent(null)} style={{ padding: 4 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setMovingEvent(null)} style={{ padding: 6 }}>
                   <X size={20} color="#5F6368" />
                 </Pressable>
               </View>
 
-              {/* Chọn Ngày (nếu chuyến đi > 1 ngày) */}
-              {daysCount > 1 && (
-                <View style={{ marginBottom: 14 }}>
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#3C4043', marginBottom: 6 }}>
-                    Chọn Ngày:
-                  </Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                    {Array.from({ length: daysCount }, (_, i) => i + 1).map((d) => (
-                      <Pressable
-                        key={d}
-                        onPress={() => setSelectedMoveDay(d)}
-                        style={{
-                          paddingHorizontal: 12,
-                          paddingVertical: 6,
-                          borderRadius: 8,
-                          backgroundColor: selectedMoveDay === d ? '#1A73E8' : '#F1F3F4',
-                        }}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: selectedMoveDay === d ? '#FFFFFF' : '#3C4043' }}>
-                          Ngày {d}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                </View>
+              {!readOnly && isUserPro && !getLockUser(movingEvent) && (
+                <>
+                  {daysCount > 1 && (
+                    <View style={{ gap: 6 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#3C4043' }}>Ngày</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                        {Array.from({ length: daysCount }, (_, index) => index + 1).map((day) => (
+                          <Pressable
+                            key={day}
+                            testID={'move-event-day-' + day}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: selectedMoveDay === day }}
+                            onPress={() => setSelectedMoveDay(day)}
+                            style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: selectedMoveDay === day ? '#1A73E8' : '#F1F3F4' }}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: selectedMoveDay === day ? '#FFFFFF' : '#202124' }}>Ngày {day}</Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  )}
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#3C4043' }}>Giờ bắt đầu (HH:mm)</Text>
+                    <TextInput
+                      value={moveTime}
+                      testID="calendar-move-time"
+                      accessibilityLabel="Giờ bắt đầu (HH:mm)"
+                      placeholder="09:17"
+                      maxLength={5}
+                      selectTextOnFocus
+                      onChangeText={(time) => {
+                        setMoveTime(time);
+                        setMoveTimeError('');
+                      }}
+                      onSubmitEditing={submitMoveTime}
+                      style={{ padding: 10, borderWidth: 1, borderColor: '#DADCE0', borderRadius: 8, color: '#202124' }}
+                    />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#3C4043' }}>Giờ kết thúc (HH:mm)</Text>
+                    <TextInput
+                      testID="calendar-move-end-time"
+                      accessibilityLabel="Giờ kết thúc (HH:mm)"
+                      maxLength={5}
+                      selectTextOnFocus
+                      value={moveEndTime ?? formatCalendarTime(Math.min(MINUTES_PER_DAY, (parseCalendarTime(moveTime) ?? eventStart(movingEvent)) + movingEvent.durationMinutes))}
+                      onChangeText={(time) => { setMoveEndTime(time); setMoveTimeError(''); }}
+                      onSubmitEditing={submitMoveTime}
+                      style={{ padding: 10, borderWidth: 1, borderColor: '#DADCE0', borderRadius: 8, color: '#202124' }}
+                    />
+                    {moveTimeError ? <Text accessibilityRole="alert" style={{ color: '#B3261E', fontSize: 12 }}>{moveTimeError}</Text> : null}
+                  </View>
+                  <Pressable accessibilityRole="button" testID="calendar-move-save" onPress={submitMoveTime}
+                    style={{ padding: 10, borderRadius: 8, backgroundColor: BRAND_COLORS.primary }}>
+                    <Text style={{ textAlign: 'center', fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>Lưu giờ</Text>
+                  </Pressable>
+                </>
               )}
-
-              {/* Lưới chọn mốc giờ (06:00 -> 23:00) */}
-              <Text style={{ fontSize: 12, fontWeight: '700', color: '#3C4043', marginBottom: 8 }}>
-                Chọn khung giờ mới:
-              </Text>
-              <ScrollView style={{ maxHeight: 260 }}>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {HOURS.map((h) => {
-                    const isCurrent = movingEvent.startHour === h && movingEvent.dayNumber === selectedMoveDay;
-                    return (
-                      <Pressable
-                        key={h}
-                        testID={`hour-choice-${h}`}
-                        onPress={() => {
-                          moveToHourAndDay(movingEvent.id, h, selectedMoveDay);
-                          setMovingEvent(null);
-                        }}
-                        style={{
-                          width: '22%',
-                          paddingVertical: 10,
-                          borderRadius: 10,
-                          backgroundColor: isCurrent ? '#E8F0FE' : '#F8F9FA',
-                          borderWidth: 1,
-                          borderColor: isCurrent ? '#1A73E8' : '#E8EAED',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Text style={{ fontSize: 13, fontWeight: isCurrent ? '800' : '600', color: isCurrent ? '#1A73E8' : '#1B2420' }}>
-                          {h < 10 ? `0${h}:00` : `${h}:00`}
-                        </Text>
-                        {isCurrent && (
-                          <Text style={{ fontSize: 9, color: '#1A73E8', fontWeight: '700' }}>Hiện tại</Text>
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </ScrollView>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+                {!readOnly && isUserPro && !getLockUser(movingEvent) && (
+                  <Pressable accessibilityRole="button" testID={'btn-return-to-cart-' + movingEvent.id} onPress={() => {
+                    removeEventToStandby(movingEvent.id, true);
+                    setMovingEvent(null);
+                  }}>
+                    <Text style={{ color: '#B45309', fontSize: 12, fontWeight: '700' }}>Về giỏ</Text>
+                  </Pressable>
+                )}
+                {canEditBudget !== false && (
+                  <Pressable accessibilityRole="button" onPress={() => {
+                    const log = eventExpenseMap[movingEvent.id]?.logs[0];
+                    setMovingEvent(null);
+                    if (log) openEditExpenseLog(log);
+                    else openAddExpenseModal(movingEvent.dayNumber, movingEvent.id);
+                  }}>
+                    <Text style={{ color: '#1A73E8', fontSize: 12, fontWeight: '700' }}>
+                      {eventExpenseMap[movingEvent.id]?.total ? 'Sửa chi tiêu' : '+ Ghi tiền'}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       )}
 
@@ -5979,13 +4908,13 @@ export default function GoogleCalendarWorkspace({
             </span>
           </div>
           <div style={{ fontSize: 10, color: '#1A73E8', fontWeight: 700 }}>
-            {hoveredHourSlot
-              ? `👉 Thả vào ${hoveredHourSlot < 10 ? '0' + hoveredHourSlot : hoveredHourSlot}:00`
+            {hoveredMinute !== null
+              ? `${pointerDrag.type === 'resize' ? 'Kết thúc lúc' : 'Thả vào'} ${formatCalendarTime(hoveredMinute)}`
               : hoveredCartZone
               ? '👉 Thả về Giỏ chờ'
               : hoveredDayTab
               ? `👉 Chuyển sang Ngày ${hoveredDayTab}`
-              : 'Kéo đến khung giờ muốn đặt'}
+              : 'Kéo đến giờ muốn đặt'}
           </div>
         </div>,
         document.body

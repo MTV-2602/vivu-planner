@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { View, Text, Platform, Pressable, ScrollView } from 'react-native';
 import { Plus, Check, MapPin } from 'lucide-react-native';
 import PlaceFilter, { CategoryFilter } from './PlaceFilter';
-import PlacePopup, { PlaceItem } from './PlacePopup';
+import PlacePopup, { PlaceItem, formatPlacePrice } from './PlacePopup';
 
 interface CuratedMapProps {
   places: PlaceItem[];
@@ -12,7 +12,7 @@ interface CuratedMapProps {
   addedPlaceIds?: string[];
   selectedRoutePlaces?: PlaceItem[];
   existingTripPlaceNames?: string[];
-  onAddToCart: (place: PlaceItem, option: 'auto' | 'manual', customCost?: number) => void;
+  onAddToCart: (place: PlaceItem, option: 'auto' | 'manual', customCost?: number | null) => void;
   mapHeight?: number;
   layout?: 'standard' | 'workspace';
 }
@@ -61,8 +61,8 @@ function buildCuratedLeafletHTML(
   centerLng: number,
   cityName: string
 ): string {
-  const jsonPlaces = JSON.stringify(places);
-  const jsonRoutePlaces = JSON.stringify(routePlaces);
+  const jsonPlaces = JSON.stringify(places.map(place => ({ ...place, displayPrice: formatPlacePrice(place) }))).replace(/</g, '\\u003c');
+  const jsonRoutePlaces = JSON.stringify(routePlaces).replace(/</g, '\\u003c');
 
   return `
 <!DOCTYPE html>
@@ -183,7 +183,7 @@ function buildCuratedLeafletHTML(
       });
 
       const marker = L.marker([p.lat, p.lng], { icon }).addTo(map);
-      const costStr = (p.estimated_cost || 0).toLocaleString('vi-VN') + ' đ';
+      const costStr = p.displayPrice;
 
       marker.bindPopup(\`
         <div style="font-family: sans-serif; min-width: 180px; padding: 4px;">
@@ -283,8 +283,8 @@ export default function CuratedMap({
   const filteredPlaces = useMemo(() => {
     return places.filter((p) => {
       const matchCat = selectedCategory === 'all' || p.category === selectedCategory;
-      const cost = p.estimated_cost || (p.price_level ? p.price_level * 50000 : 50000);
-      const matchPrice = cost <= maxPrice;
+      const cost = p.estimated_cost;
+      const matchPrice = cost == null || cost <= maxPrice;
       return matchCat && matchPrice;
     });
   }, [places, selectedCategory, maxPrice]);
@@ -374,7 +374,6 @@ export default function CuratedMap({
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 10 }}>
           {filteredPlaces.map((place) => {
-            const costValue = place.estimated_cost || (place.price_level ? place.price_level * 50000 : 50000);
             const isAddedInCart = addedPlaceIds.includes(place.id);
             const placeNameNorm = place.name.toLowerCase().trim();
             const isAlreadyInTrip = (existingTripPlaceNames || []).some(
@@ -404,7 +403,7 @@ export default function CuratedMap({
                       {place.category === 'dining' ? '🔴 Ăn uống' : place.category === 'cafe' ? '🟡 Cafe' : place.category === 'hotel' ? '🔵 Khách sạn' : '🟣 Vui chơi'}
                     </Text>
                     <Text style={{ fontSize: 13, fontWeight: '700', color: '#0c77b0' }}>
-                      {costValue.toLocaleString('vi-VN')} đ
+                      {formatPlacePrice(place)}
                     </Text>
                   </View>
 

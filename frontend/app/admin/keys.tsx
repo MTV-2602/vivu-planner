@@ -65,8 +65,9 @@ export default function AdminKeysPage() {
   const [activeTab, setActiveTab] = useState<'gateway' | 'gemini'>('gateway');
 
   // AI Gateway form state
-  const [aiProvider, setAiProvider] = useState<'gemini' | 'custom_openai'>('gemini');
-  const [isAiActive, setIsAiActive] = useState(false);
+  const [liveMapProvider, setLiveMapProvider] = useState<'gemini' | 'custom_openai'>('gemini');
+  const [chatbotProvider, setChatbotProvider] = useState<'gemini' | 'custom_openai'>('gemini');
+  const usesGateway = liveMapProvider === 'custom_openai' || chatbotProvider === 'custom_openai';
   const [aiBaseUrl, setAiBaseUrl] = useState('');
   const [aiApiKey, setAiApiKey] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
@@ -123,10 +124,10 @@ export default function AdminKeysPage() {
   // Sync AI Config data to state
   useEffect(() => {
     if (aiConfig?.data) {
-      setAiProvider(aiConfig.data.provider || 'gemini');
-      setIsAiActive(Boolean(aiConfig.data.isActive));
+      setLiveMapProvider(aiConfig.data.liveMapProvider || 'gemini');
+      setChatbotProvider(aiConfig.data.chatbotProvider || 'gemini');
       setAiBaseUrl(aiConfig.data.baseUrl || '');
-      setAiApiKey(aiConfig.data.apiKey || '');
+      setAiApiKey('');
       setAiModel(aiConfig.data.model || 'ag/gemini-3-flash');
       setCustomMaxTokens(String(aiConfig.data.maxTokens || 16384));
       setGeminiMaxTokens(String(aiConfig.data.geminiMaxTokens || 16384));
@@ -147,11 +148,13 @@ export default function AdminKeysPage() {
   const handleSaveAiConfig = () => {
     updateAiConfig.mutate(
       {
-        provider: aiProvider,
+        provider: liveMapProvider,
+        liveMapProvider,
+        chatbotProvider,
         baseUrl: aiBaseUrl.trim(),
         apiKey: aiApiKey.trim(),
         model: aiModel.trim(),
-        isActive: isAiActive,
+        isActive: usesGateway,
         maxTokens: parseInt(customMaxTokens, 10) || 16384,
         geminiMaxTokens: parseInt(geminiMaxTokens, 10) || 16384,
       },
@@ -459,8 +462,8 @@ export default function AdminKeysPage() {
 
         {activeTab === 'gateway' ? (
           <Badge
-            label={isAiActive ? 'Cổng Gateway Đang BẬT' : 'Cổng Gateway Đang TẮT'}
-            tone={isAiActive ? 'success' : 'neutral'}
+            label={usesGateway ? 'Cổng Gateway Đang BẬT' : 'Cổng Gateway Đang TẮT'}
+            tone={usesGateway ? 'success' : 'neutral'}
             dot
             size="md"
           />
@@ -478,43 +481,29 @@ export default function AdminKeysPage() {
       {activeTab === 'gateway' && (
         <View className="gap-6">
           <Card
-            title="Cấu hình Cổng AI Gateway"
-            subtitle="Định tuyến các yêu cầu AI tạo lịch trình qua máy chủ trung gian hoặc nhà cung cấp tùy chọn"
+            title="Cấu hình AI"
+            subtitle="Chọn nguồn AI cho Live Map và chatbot."
             icon={<Cpu size={20} color={BRAND_COLORS.primary} />}
           >
             {aiConfigLoading ? (
               <PageSkeleton rows={3} showHeader={false} label="Đang tải cấu hình AI Gateway" testID="skeleton-admin-gateway" />
             ) : (
               <View className="gap-5 mt-2">
-                {/* Switch Active */}
-                <View className="p-4 bg-brand-bgAlt/40 rounded-xl border border-brand-line/40">
-                  <Switch
-                    label="Kích hoạt Cổng AI Gateway"
-                    description="Khi bật, hệ thống ưu tiên gửi mọi yêu cầu tạo lịch trình sang Gateway này thay vì bể khóa Gemini Direct."
-                    value={isAiActive}
-                    onValueChange={setIsAiActive}
-                  />
-                </View>
-
-                {/* Form fields */}
                 <View className="flex-row flex-wrap gap-4">
-                  <View className="flex-1 min-w-[280px]">
-                    <Field
-                      label="Nhà cung cấp AI (Provider)"
-                      required
-                      hint="Chọn loại chuẩn giao tiếp API tương thích"
-                    >
-                      <Select
-                        options={[
-                          { value: 'gemini', label: 'Google Gemini (Native Format)' },
-                          { value: 'custom_openai', label: 'Custom OpenAI-compatible (OpenAI / OpenRouter / vLLM)' },
-                        ]}
-                        value={aiProvider}
-                        onChange={(v) => setAiProvider(v as any)}
-                      />
+                  <View className="flex-1 min-w-[250px]">
+                    <Field label="AI cho Live Map">
+                      <Select value={liveMapProvider} options={[{ value: 'gemini', label: 'Gemini Direct' }, { value: 'custom_openai', label: 'AI Gateway' }]}
+                        onChange={value => setLiveMapProvider(value === 'custom_openai' ? 'custom_openai' : 'gemini')} />
                     </Field>
                   </View>
-
+                  <View className="flex-1 min-w-[250px]">
+                    <Field label="AI cho chatbot">
+                      <Select value={chatbotProvider} options={[{ value: 'gemini', label: 'Gemini Direct' }, { value: 'custom_openai', label: 'AI Gateway' }]}
+                        onChange={value => setChatbotProvider(value === 'custom_openai' ? 'custom_openai' : 'gemini')} />
+                    </Field>
+                  </View>
+                </View>
+                <View className="flex-row flex-wrap gap-4">
                   <View className="flex-1 min-w-[280px]">
                     <Field
                       label="Model Name"

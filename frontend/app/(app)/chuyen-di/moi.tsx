@@ -8,26 +8,26 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
   Compass, Sparkles, ArrowLeft, ArrowRight,
-  MapPin, DollarSign, Heart, AlertTriangle, Crown, Zap, Lock, ChevronDown,
+  MapPin, AlertTriangle, Crown,
   Trash2, Edit3, Check, Calendar, Plus, ShoppingBag, X, GripVertical, Clock,
   Users, Share2, Copy, Link as LinkIcon,
 } from 'lucide-react-native';
 import { api } from '../../../lib/api';
 import { useRealtimeChannel, draftCartTopic, tripTopic } from '../../../lib/realtime';
 import { clearCache } from '../../../lib/cache';
-import { requestNotificationPermission, scheduleTripReminder } from '../../../lib/notifications';
 import { useAuth } from '../../../hooks/useAuth';
 import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { formatWallet } from '../../../lib/plans';
 import PremiumModal from '../../../components/PremiumModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reveal from '../../../components/Reveal';
-import BudgetBreakdown, { BudgetBreakdownData } from '../../../components/cart/BudgetBreakdown';
+import BudgetBreakdown, { BudgetBreakdownData, getBudgetTotal } from '../../../components/cart/BudgetBreakdown';
+import TripDateRange from '../../../components/cart/TripDateRange';
 import LiveBudgetBar from '../../../components/cart/LiveBudgetBar';
 import CuratedMap, { getCityCenterCoords } from '../../../components/map/CuratedMap';
 import GoogleMapsRoutePlanner, { RouteWaypoint } from '../../../components/map/GoogleMapsRoutePlanner';
-import GoogleCalendarWorkspace, { CalendarEventItem, StandbyPlaceItem, CalendarDeltaAction } from '../../../components/workspace/GoogleCalendarWorkspace';
-import { PlaceItem, isProLocalPlace } from '../../../components/map/PlacePopup';
+import { getCalendarTimeRange } from '../../../lib/calendarTime';
+import { PlaceItem, isProLocalPlace, formatPlaceCost, formatPlacePrice, withoutLegacyGeneratedPrice } from '../../../components/map/PlacePopup';
 import { getCuratedPlacesForCity } from '../../../constants/curatedPlaces';
 import {
   VIETNAMESE_CITIES, TRAVELER_TYPES, PREFERENCE_OPTIONS, BRAND_COLORS,
@@ -101,7 +101,7 @@ function parseDate(dateStr: string): Date | null {
   
   // Try YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    const d = new Date(clean);
+    const d = new Date(`${clean}T00:00:00`);
     if (!isNaN(d.getTime())) return d;
   }
   
@@ -151,54 +151,8 @@ function calculateMinimumBudget(startDateStr: string, endDateStr: string, travel
 }
 
 // Web-only: render <input type="date">; Native: plain TextInput
-function DateInput({
-  value, onChange, placeholder, min,
-}: { value: string; onChange: (v: string) => void; placeholder: string; min?: string }) {
-  if (Platform.OS === 'web') {
-    // Convert value to YYYY-MM-DD if it's in DD/MM/YYYY for the HTML input
-    let webValue = value;
-    const parsed = parseDate(value);
-    if (parsed) {
-      webValue = formatToISODate(parsed);
-    }
-    return (
-      // @ts-ignore — web-only input type
-      <input
-        type="date"
-        value={webValue}
-        onChange={(e: any) => onChange(e.target.value)}
-        min={min}
-        style={{
-          width: '100%',
-          boxSizing: 'border-box' as any,
-          padding: '12px 16px',
-          paddingRight: 32,
-          borderRadius: 12,
-          border: '1px solid rgba(27,36,32,0.12)',
-          fontSize: 14,
-          fontFamily: 'BeVietnamPro_400Regular, system-ui, sans-serif',
-          fontWeight: '600',
-          backgroundColor: '#FBF5EA',
-          outline: 'none',
-          color: '#1B2420',
-        }}
-      />
-    );
-  }
-  return (
-    <TextInput
-      value={value}
-      onChangeText={onChange}
-      placeholder={placeholder}
-      className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm font-semibold bg-brand-bg text-brand-text"
-      style={{ paddingRight: 32 }}
-      placeholderTextColor={BRAND_COLORS.textMuted}
-    />
-  );
-}
-
 // Loading screen with spinning compass + progress + cancel
-function LoadingScreen({ stage, onCancel }: { stage: number; onCancel: () => void }) {
+function LoadingScreen({ stage }: { stage: number }) {
   const spinAnim = useRef(new Animated.Value(0)).current;
   const ringAnim = useRef(new Animated.Value(0)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
@@ -272,13 +226,7 @@ function LoadingScreen({ stage, onCancel }: { stage: number; onCancel: () => voi
           {LOADING_STAGES[stage]}
         </Text>
 
-        {/* Cancel button */}
-        <Pressable
-          onPress={onCancel}
-          style={{ marginTop: 8, paddingHorizontal: 32, paddingVertical: 12, borderRadius: 24, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.05)' }}
-        >
-          <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 14, fontWeight: '600' }}>✕ Hủy tạo lịch trình</Text>
-        </Pressable>
+
       </View>
     </View>
   );
@@ -298,23 +246,15 @@ export default function TripWizard() {
   const [loading, setLoading] = useState(false);
   const [loadingStage, setLoadingStage] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
-  const abortControllerRef = useRef<AbortController | null>(null);
   const mainScrollViewRef = useRef<ScrollView | null>(null);
   // Ref cho timer chuyển hướng trip_finalized để có thể cancel khi unmount
   const finalizeNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCancelLoading = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setLoading(false);
-    setErrorMsg('');
-    setStep(1);
-  };
+
 
   // Form state
-  const { user, isPremium, isAdmin } = useAuth();
+  const { user, isAdmin } = useAuth();
   const { paymentStatus, refetch: refetchStatus } = usePaymentStatus();
-  const [useProForTrip, setUseProForTrip] = useState(false);
 
   useEffect(() => {
     if (isAdmin) {
@@ -329,7 +269,6 @@ export default function TripWizard() {
     };
   }, []);
 
-  const [selectedAiProvider, setSelectedAiProvider] = useState<'gemini' | 'custom_openai'>('gemini');
   const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [title, setTitle] = useState('');
   const [destinationCity, setDestinationCity] = useState(VIETNAMESE_CITIES[0]);
@@ -342,19 +281,16 @@ export default function TripWizard() {
   const [endDate, setEndDate] = useState(formatToISODate(defaultEndDate));
   const [travelerCount, setTravelerCount] = useState(1);
   const [travelerType, setTravelerType] = useState('solo');
-  const [budgetTotal, setBudgetTotal] = useState(5000000);
+  const [manualBudgetTotal, setManualBudgetTotal] = useState<number | null>(null);
   const [budgetBreakdown, setBudgetBreakdown] = useState<BudgetBreakdownData>({
-    transport: 1000000,
-    accommodation: 1500000,
-    dining: 1250000,
-    cafe: 500000,
-    entertainment: 750000,
+    transport: 0, accommodation: 0, dining: 0, cafe: 0, entertainment: 0,
   });
+  const allocatedBudget = getBudgetTotal(budgetBreakdown);
+  const budgetTotal = manualBudgetTotal ?? allocatedBudget;
   const [selectedPrefs, setSelectedPrefs] = useState<string[]>([]);
-  const [customPrefInput, setCustomPrefInput] = useState('');
-  const [healthConditions, setHealthConditions] = useState('');
-  const [specialRequirements, setSpecialRequirements] = useState('');
-  const [lodgingPreference, setLodgingPreference] = useState<'single' | 'multiple'>('single');
+  const healthConditions = '';
+  const specialRequirements = '';
+
 
   // ── STATE TẠO NHÓM CHỌN GIỎ HÀNG CHUNG & ĐỒNG BỘ REALTIME ──
   const [draftTripId, setDraftTripId] = useState<string | null>(params.draft_id || null);
@@ -414,7 +350,7 @@ export default function TripWizard() {
   const [hydratedDraftId, setHydratedDraftId] = useState<string | null>(null);
   const totalCredits = (paymentStatus?.pro_credits || 0) + (paymentStatus?.monthly_credits || 0);
   const remainingTrips = paymentStatus?.remainingTrips ?? totalCredits;
-  const hasCredits = remainingTrips > 0 || (Boolean(paymentStatus?.isPremium) && remainingTrips > 0);
+  const hasCredits = remainingTrips > 0 || Boolean(paymentStatus?.annualUntil);
   const canAccessWorkspace = Boolean(isAdmin || draftTripId || hasCredits);
 
   // Bảo vệ: Chỉ người dùng Pro hoặc thành viên nhóm giỏ hàng chung mới được phép mở và sử dụng Pro Workspace (Map Live)
@@ -423,7 +359,6 @@ export default function TripWizard() {
       setUseProWorkspace(false);
     }
   }, [useProWorkspace, canAccessWorkspace]);
-  const [workspaceStage, setWorkspaceStage] = useState<'collecting' | 'scheduling'>('collecting');
   const [pregenPlaces, setPregenPlaces] = useState<any[]>([]);
   const [loadingPregen, setLoadingPregen] = useState(false);
   const [placeSearchQuery, setPlaceSearchQuery] = useState('');
@@ -436,7 +371,7 @@ export default function TripWizard() {
   const [cartItems, setCartItems] = useState<{
     place: PlaceItem;
     pricing_option: 'auto' | 'manual';
-    custom_cost: number;
+    custom_cost: number | null;
     day_number: number;
     order_index: number;
     nights?: number;
@@ -447,14 +382,8 @@ export default function TripWizard() {
     added_by_id?: string;
     updated_at?: number;
   }[]>([]);
-  const [externalDelta, setExternalDelta] = useState<CalendarDeltaAction | null>(null);
   const cartItemsRef = useRef(cartItems);
   cartItemsRef.current = cartItems;
-  const workspaceStageRef = useRef(workspaceStage);
-  workspaceStageRef.current = workspaceStage;
-  const [showScheduleOptionModal, setShowScheduleOptionModal] = useState(false);
-  const [showConfirmAiProModal, setShowConfirmAiProModal] = useState<boolean>(false);
-  const [showConfirmLiveMapModal, setShowConfirmLiveMapModal] = useState<boolean>(false);
   const [editingCostPlaceId, setEditingCostPlaceId] = useState<string | null>(null);
   const [editCostInput, setEditCostInput] = useState('');
   const [hoveredPoolPlaceId, setHoveredPoolPlaceId] = useState<string | null>(null);
@@ -469,7 +398,6 @@ export default function TripWizard() {
     ? Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 28) : 16) + 12
     : 48;
   const safeBottom = isMobile ? Math.max(insets.bottom, 32) + 32 : 48;
-  const [showCityPickerModal, setShowCityPickerModal] = useState(false);
   const [collectingViewMode, setCollectingViewMode] = useState<'list' | 'map' | 'both'>('list');
 
   useEffect(() => {
@@ -515,7 +443,7 @@ export default function TripWizard() {
     }
   };
 
-  const { minBudget, daysCount, nightsCount } = useMemo(() => {
+  const { daysCount, nightsCount } = useMemo(() => {
     return calculateMinimumBudget(startDate, endDate, travelerCount);
   }, [startDate, endDate, travelerCount]);
 
@@ -636,17 +564,6 @@ export default function TripWizard() {
     }
   };
 
-  const handleEventDelta = useCallback((delta: CalendarDeltaAction) => {
-    const currentUserId = user?.id;
-    if (draftTripIdRef.current && currentUserId) {
-      draftSendRef.current('calendar_delta', {
-        delta,
-        updated_by: currentUserId,
-        timestamp: Date.now(),
-      });
-    }
-  }, [user?.id]);
-
   // Phát thông báo broadcast chuyển trang đồng bộ cho tất cả thành viên trong nhóm đang cùng chọn giỏ hàng
   const broadcastTripFinalized = async (targetTripId: string) => {
     if (!draftTripIdRef.current) return;
@@ -691,16 +608,7 @@ export default function TripWizard() {
       const serverPlaces = snap.pregen_places;
       setPregenPlaces(prev => (JSON.stringify(prev) === JSON.stringify(serverPlaces) ? prev : serverPlaces));
     }
-    const remoteStage = snap.workspace_stage;
-    if ((remoteStage === 'collecting' || remoteStage === 'scheduling') && remoteStage !== workspaceStageRef.current) {
-      workspaceStageRef.current = remoteStage;
-      setWorkspaceStage(remoteStage);
-      if (!opts?.silent) {
-        showGroupToast(remoteStage === 'scheduling'
-          ? '🚀 Trưởng nhóm đã chuyển sang bước Xếp lịch trình!'
-          : '📝 Trưởng nhóm đã quay lại bước Chọn thêm địa điểm!', 3500);
-      }
-    }
+
   };
 
   // Lấy lại giỏ hàng chuẩn từ server (resync khi kết nối lại / quay lại app / poll dự phòng)
@@ -712,6 +620,10 @@ export default function TripWizard() {
         headers: params.token ? { 'x-invite-token': params.token } : undefined,
       });
       if (draftTripIdRef.current !== tripId) return;
+      if (res.data?.finalized_trip_id) {
+        router.replace(APP_ROUTES.TRIP_DETAIL(res.data.finalized_trip_id) as any);
+        return;
+      }
       applyServerSnapshot(res.data, { ...opts, force: true });
     } catch (e) {
       // Im lặng khi resync
@@ -776,13 +688,11 @@ export default function TripWizard() {
     syncCartToDraft(prevCart, next);
   };
 
-  const fetchPregenPlaces = async (overrideProvider?: any) => {
+  const fetchPregenPlaces = async () => {
     setLoadingPregen(true);
     setErrorMsg('');
     let finalPlaces: PlaceItem[] = [];
-    const validOverride = (overrideProvider === 'gemini' || overrideProvider === 'custom_openai') ? overrideProvider : undefined;
-    const isProReq = Boolean(useProWorkspace || useProForTrip || selectedAiProvider === 'custom_openai');
-    const providerToUse = validOverride || (isProReq ? 'custom_openai' : selectedAiProvider);
+    const isProReq = useProWorkspace;
     try {
       const res = await api.post('/trips/pregen-places', {
         ...(typeof draftTripId === 'string' && draftTripId.trim() ? { trip_id: draftTripId } : {}),
@@ -794,7 +704,6 @@ export default function TripWizard() {
         traveler_type: travelerType,
         traveler_count: travelerCount,
         special_requirements: specialRequirements,
-        ai_provider: providerToUse,
         is_ai_pro: isProReq,
         use_pro_workspace: Boolean(useProWorkspace),
       }, { timeout: 45000 });
@@ -825,8 +734,8 @@ export default function TripWizard() {
     }
   };
 
-  const handleAddToCart = (place: PlaceItem, option: 'auto' | 'manual' = 'auto', customCost?: number) => {
-    const defaultCost = place.estimated_cost || (place.price_level ? place.price_level * 50000 : 50000);
+  const handleAddToCart = (place: PlaceItem, option: 'auto' | 'manual' = 'auto', customCost?: number | null) => {
+    const defaultCost = place.estimated_cost ?? null;
     const finalCost = customCost !== undefined ? customCost : defaultCost;
     const addedByName = user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Tôi';
     const addedById = user?.id;
@@ -899,7 +808,8 @@ export default function TripWizard() {
   // Thêm địa điểm thủ công theo ý muốn (hỗ trợ vị trí chuẩn từ link Google Maps)
   const handleAddNewCustomPlace = () => {
     if (!customPlaceTitle.trim()) return;
-    const costNum = parseInt(customPlaceCost.replace(/\D/g, ''), 10) || 50000;
+    const costText = customPlaceCost.replace(/\D/g, '');
+    const costNum = costText ? Number(costText) : null;
     const center = getCityCenterCoords(destinationCity);
     const finalLat = customPlaceCoords?.lat ?? (center.lat + (Math.random() - 0.5) * 0.02);
     const finalLng = customPlaceCoords?.lng ?? (center.lng + (Math.random() - 0.5) * 0.02);
@@ -911,7 +821,6 @@ export default function TripWizard() {
       city: destinationCity,
       address: customPlaceAddress.trim() || destinationCity,
       estimated_cost: costNum,
-      price_level: Math.min(4, Math.max(1, Math.ceil(costNum / 100000))),
       lat: finalLat,
       lng: finalLng,
     };
@@ -939,8 +848,6 @@ export default function TripWizard() {
     draftTripIdRef.current = draftId;
     setStep(4);
     setUseProWorkspace(true);
-    setWorkspaceStage('collecting');
-    workspaceStageRef.current = 'collecting';
 
     let cancelled = false;
     const joinAndFetchDraft = async () => {
@@ -960,25 +867,39 @@ export default function TripWizard() {
       try {
         const res: any = await api.get(`/trips/${draftId}`);
         const t = res.data;
+        if (t?.status && t.status !== 'draft') {
+          router.replace(APP_ROUTES.TRIP_DETAIL(draftId) as any);
+          return;
+        }
         if (t) {
           if (t.user_id) setDraftOwnerId(t.user_id);
           if (t.destination_city) setDestinationCity(t.destination_city);
-          if (t.budget_total) setBudgetTotal(Number(t.budget_total));
+          setManualBudgetTotal(Number(t.budget_total) || null);
+          if (t.budget_breakdown) {
+            const b = t.budget_breakdown;
+            setBudgetBreakdown({
+              transport: Number(b.transport) || 0,
+              accommodation: Number(b.accommodation) || 0,
+              dining: Number(b.dining ?? b.food) || 0,
+              cafe: Number(b.cafe) || 0,
+              entertainment: Number(b.entertainment) || 0,
+            });
+          }
           if (t.start_date) setStartDate(t.start_date);
           if (t.end_date) setEndDate(t.end_date);
           const remoteCart = t.shared_cart || t.preferences?.draft_cart;
           if (remoteCart && Array.isArray(remoteCart)) {
-            setCartItems(remoteCart);
+            setCartItems(remoteCart.map((item: (typeof cartItems)[number]) => {
+              if (item.pricing_option === 'manual' || !item.place?.id) return item;
+              const place = withoutLegacyGeneratedPrice(item.place);
+              return place === item.place ? item : { ...item, place, custom_cost: null };
+            }));
           }
           const remotePlaces = t.pregen_places || t.preferences?.pregen_places;
           if (remotePlaces && Array.isArray(remotePlaces) && remotePlaces.length > 0) {
-            setPregenPlaces(remotePlaces);
+            setPregenPlaces(remotePlaces.map(withoutLegacyGeneratedPrice));
           }
-          const remoteStage = t.workspace_stage || t.preferences?.workspace_stage;
-          if (remoteStage === 'scheduling' || remoteStage === 'collecting') {
-            setWorkspaceStage(remoteStage);
-            workspaceStageRef.current = remoteStage;
-          }
+
           setHydratedDraftId(draftId);
         }
       } catch (e) {}
@@ -1076,26 +997,9 @@ export default function TripWizard() {
           showGroupToast(`👥 ${sender} đã làm trống giỏ hàng!`);
         }
       },
-      calendar_delta: (payload: any) => {
-        if (payload?.delta && payload.updated_by !== user?.id) {
-          setExternalDelta({ ...payload.delta });
-        }
-      },
       pregen_places_updated: (payload: any) => {
         if (payload?.places && Array.isArray(payload.places) && payload.places.length > 0) {
           setPregenPlaces(payload.places);
-        }
-      },
-      stage_changed: (payload: any) => {
-        const stage = payload?.stage;
-        if ((stage === 'scheduling' || stage === 'collecting') && stage !== workspaceStageRef.current) {
-          workspaceStageRef.current = stage;
-          setWorkspaceStage(stage);
-          if (stage === 'scheduling') {
-            showGroupToast(`🚀 ${payload.senderName || 'Trưởng nhóm'} đã chuyển sang bước Xếp lịch trình!`, 3500);
-          } else {
-            showGroupToast(`📝 ${payload.senderName || 'Trưởng nhóm'} đã quay lại bước Chọn thêm địa điểm!`, 3500);
-          }
         }
       },
       trip_finalized: (payload: any) => {
@@ -1200,13 +1104,13 @@ export default function TripWizard() {
         start_date: startDate,
         end_date: endDate,
         budget_total: budgetTotal,
+        budget_breakdown: budgetBreakdown,
         traveler_count: travelerCount,
         traveler_type: travelerType,
         creation_mode: 'manual',
         use_pro_workspace: true,
         is_ai_pro: true,
         is_draft: true,
-        ai_provider: selectedAiProvider || 'custom_openai',
         preferences: {
           ...selectedPrefs,
           selected_prefs: selectedPrefs,
@@ -1214,7 +1118,7 @@ export default function TripWizard() {
           special_requirements: specialRequirements,
           creation_mode: 'manual',
           draft_cart: cartItems,
-          workspace_stage: workspaceStage,
+          workspace_stage: 'collecting',
           pregen_places: pregenPlaces,
           is_ai_pro: true,
           ai_tier: 'pro',
@@ -1239,31 +1143,6 @@ export default function TripWizard() {
     } finally {
       setIsCreatingDraftGroup(false);
     }
-  };
-
-  // Đồng bộ bước làm việc (4A/4B) cho cả nhóm: broadcast tức thì + ghi stage lên server (không đụng giỏ hàng)
-  const syncWorkspaceStage = (stage: 'collecting' | 'scheduling') => {
-    workspaceStageRef.current = stage;
-    setWorkspaceStage(stage);
-    if (!draftTripIdRef.current) return;
-    const senderName = user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Trưởng nhóm';
-    draftSendRef.current('stage_changed', { stage, senderName });
-    persistSharedCart({ workspace_stage: stage });
-  };
-
-  // Đội trưởng chuyển bước sang Xếp lịch trình 4B và đồng bộ cho cả nhóm
-  const handleCaptainAdvanceToScheduling = () => {
-    if (cartItems.length === 0) {
-      setErrorMsg('Vui lòng chọn ít nhất 1 địa điểm vào giỏ hàng trước khi lên lịch!');
-      return;
-    }
-    setErrorMsg('');
-    syncWorkspaceStage('scheduling');
-  };
-
-  // Đội trưởng quay lại bước Chọn địa điểm 4A và đồng bộ cho cả nhóm
-  const handleBackToCollecting = () => {
-    syncWorkspaceStage('collecting');
   };
 
   // ── LẮNG NGHE SỰ KIỆN CLICK THÊM GIỎ TỪ BẢN ĐỒ BƯỚC 4A ──
@@ -1361,7 +1240,7 @@ export default function TripWizard() {
     }).addTo(map);
 
     var markersMap = {};
-    var places = ${JSON.stringify(validPlaces.map(place => ({ ...place, is_pro_local_data: isProLocalPlace(place) })))};
+    var places = ${JSON.stringify(validPlaces.map(place => ({ ...place, is_pro_local_data: isProLocalPlace(place), displayPrice: formatPlacePrice(place) }))).replace(/</g, '\\u003c')};
     var cartIds = ${JSON.stringify(Array.from(cartIds))};
     var cartSet = new Set(cartIds);
 
@@ -1405,7 +1284,7 @@ export default function TripWizard() {
       var cat = (p.category || 'default').toLowerCase();
       var color = categoryColors[cat] || categoryColors.default;
       var icon = categoryIcons[cat] || categoryIcons.default;
-      var costFormatted = (Number(p.estimated_cost) || 0).toLocaleString('vi-VN') + ' đ';
+      var costFormatted = p.displayPrice;
 
       var html = '<div class="map-pin" style="width:34px; height:34px; background:' + (inCart ? '#137333' : color) + '; border:2.5px solid white;">' +
         '<span style="font-size:14px;">' + icon + '</span>' +
@@ -1561,8 +1440,7 @@ export default function TripWizard() {
       address,
       lat,
       lng,
-      price_level: 2,
-      estimated_cost: 50000,
+      estimated_cost: null,
       rating: 4.8,
       social_review_quote: 'Địa điểm theo yêu cầu của du khách',
     };
@@ -1628,307 +1506,65 @@ export default function TripWizard() {
     setEditCostInput(String(currentCost));
   };
 
-  const calendarInitialEvents: CalendarEventItem[] = useMemo(() => {
-    const assigned = cartItems.filter(it => it.day_number && it.day_number > 0);
-    if (assigned.length > 0) {
-      return assigned.map((it) => ({
-        id: `ev-${it.place.id}`,
-        placeId: it.place.id,
-        title: it.place.name,
-        category: it.place.category,
-        address: it.place.address,
-        lat: it.place.lat,
-        lng: it.place.lng,
-        cost: it.custom_cost,
-        dayNumber: it.day_number,
-        startHour: it.startHour !== undefined ? it.startHour : 8,
-        startMinute: it.startMinute || 0,
-        durationMinutes: it.durationMinutes || 90,
-        partner_id: (it.place as any).partner_id,
-        is_partner: (it.place as any).is_partner,
-        is_pro_partner: (it.place as any).is_pro_partner,
-        pro_badge: (it.place as any).pro_badge,
-        i18n: (it.place as any).i18n,
-        location_verified: (it.place as any).location_verified,
-        coordinate_source: (it.place as any).coordinate_source,
-        opening_hours: (it.place as any).opening_hours,
-        original_price: (it.place as any).original_price,
-      }));
-    }
-    // MỚI VÀO CHƯA SẮP XẾP GÌ: Lịch trình ban đầu PHẢI HOÀN TOÀN TRỐNG!
-    return [];
-  }, [cartItems]);
-
-  const calendarStandbyPlaces: StandbyPlaceItem[] = useMemo(() => {
-    // Chỉ đưa vào Giỏ chờ những địa điểm người dùng ĐÃ TỰ TAY CHỌN VÀO GIỎ HÀNG (cartItems) và chưa được xếp giờ
-    return cartItems
-      .filter(it => !it.day_number || it.day_number <= 0)
-      .map(it => ({
-        id: it.place.id,
-        name: it.place.name,
-        category: it.place.category,
-        address: it.place.address,
-        lat: it.place.lat,
-        lng: it.place.lng,
-        cost: it.custom_cost,
-        suggestedDuration: it.durationMinutes || 90,
-        partner_id: (it.place as any).partner_id,
-        is_partner: (it.place as any).is_partner,
-        is_pro_partner: (it.place as any).is_pro_partner,
-        pro_badge: (it.place as any).pro_badge,
-        i18n: (it.place as any).i18n,
-        location_verified: (it.place as any).location_verified,
-        coordinate_source: (it.place as any).coordinate_source,
-        opening_hours: (it.place as any).opening_hours,
-        original_price: (it.place as any).original_price,
-      }));
-  }, [cartItems]);
-
-  const handleCalendarEventsChange = (updatedEvents: CalendarEventItem[]) => {
-    updateCartItems(prev => {
-      const now = Date.now();
-      const updated = prev.map(item => {
-        const found = updatedEvents.find(e => e.placeId === item.place.id || e.id === `ev-${item.place.id}`);
-        if (found) {
-          const hasChanged = item.day_number !== found.dayNumber ||
-            item.startHour !== found.startHour ||
-            item.startMinute !== found.startMinute ||
-            item.custom_cost !== found.cost ||
-            item.durationMinutes !== found.durationMinutes;
-          return {
-            ...item,
-            day_number: found.dayNumber,
-            custom_cost: found.cost,
-            startHour: found.startHour,
-            startMinute: found.startMinute,
-            durationMinutes: found.durationMinutes,
-            updated_at: hasChanged ? now : (item.updated_at || now),
-          };
-        }
-        return {
-          ...item,
-          day_number: 0,
-          updated_at: item.day_number !== 0 ? now : (item.updated_at || now),
-        };
-      });
-
-      // Nếu có điểm từ Standby thêm vào
-      const pool = pregenPlaces;
-      updatedEvents.forEach(ev => {
-        const already = updated.some(it => it.place.id === ev.placeId || `ev-${it.place.id}` === ev.id);
-        if (!already) {
-          const p = pool.find(place => place.id === ev.placeId);
-          if (p) {
-            updated.push({
-              place: p,
-              pricing_option: 'auto',
-              custom_cost: ev.cost,
-              day_number: ev.dayNumber,
-              startHour: ev.startHour,
-              startMinute: ev.startMinute,
-              durationMinutes: ev.durationMinutes,
-              order_index: updated.length + 1,
-              updated_at: now,
-            });
-          }
-        }
-      });
-
-      // Thành viên khác nhận thay đổi tức thì qua calendar_delta, bản chuẩn qua shared_cart_synced
-      return updated;
-    });
-  };
-
-  const handleSaveCalendarWorkspace = async (updatedEvents: CalendarEventItem[]) => {
-    let updated = cartItems.map(item => {
-      const found = updatedEvents.find(e => e.placeId === item.place.id || e.id === `ev-${item.place.id}`);
-      if (found) {
-        return {
-          ...item,
-          day_number: found.dayNumber,
-          custom_cost: found.cost,
-          startHour: found.startHour,
-          startMinute: found.startMinute,
-          durationMinutes: found.durationMinutes,
-        };
-      }
-      return {
-        ...item,
-        day_number: 0,
-      };
-    });
-
-    // Nếu có điểm từ Standby được xếp vào
-    const pool = pregenPlaces;
-    updatedEvents.forEach(ev => {
-      const already = updated.some(it => it.place.id === ev.placeId || `ev-${it.place.id}` === ev.id);
-      if (!already) {
-        const p = pool.find(place => place.id === ev.placeId);
-        if (p) {
-          updated.push({
-            place: p,
-            pricing_option: 'auto',
-            custom_cost: ev.cost,
-            day_number: ev.dayNumber,
-            startHour: ev.startHour,
-            startMinute: ev.startMinute,
-            durationMinutes: ev.durationMinutes,
-            order_index: updated.length + 1,
-            added_by_name: user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Tôi',
-            added_by_id: user?.id,
-          });
-        }
-      }
-    });
-
-    updateCartItems(() => updated);
-    await handleProScheduleSubmit('manual', updated);
-  };
-
-  const handleProScheduleSubmit = async (mode: 'ai_auto' | 'manual', sourceCartItems?: typeof cartItems) => {
-    setShowScheduleOptionModal(false);
-    setErrorMsg('');
-
-    const itemsToSubmit = sourceCartItems || cartItems;
-
-    const formattedPrefs = PREFERENCE_OPTIONS.reduce((acc, pref) => {
-      acc[pref.id] = selectedPrefs.includes(pref.id);
-      return acc;
-    }, {} as Record<string, any>);
-
-    const willUsePro = Boolean(useProWorkspace || useProForTrip || selectedAiProvider === 'custom_openai');
-    formattedPrefs.is_ai_pro = willUsePro;
-    formattedPrefs.ai_tier = willUsePro ? 'pro' : 'standard';
-    formattedPrefs.use_local_data = willUsePro;
-    formattedPrefs.creation_mode = mode;
-    if (useProWorkspace) {
-      formattedPrefs.use_pro_workspace = true;
+  const creatingTripRef = useRef(false);
+  const createTripFromSelectedPlaces = async (mode: 'manual' | 'ai_auto' = 'manual') => {
+    if (!isGroupDraftOwner || creatingTripRef.current) return;
+    const selectedPlaces = cartItemsRef.current;
+    if (!selectedPlaces.length) {
+      setErrorMsg('Vui lòng chọn ít nhất một địa điểm trên Live Map.');
+      return;
     }
 
-    const fullSpecialRequirements = [
-      specialRequirements,
-      lodgingPreference === 'single'
-        ? 'Sở thích lưu trú: Ở cố định một chỗ'
-        : 'Sở thích lưu trú: Đổi nhiều khách sạn để trải nghiệm'
-    ].filter(Boolean).join('\n');
-
+    const tripPreferences = Object.fromEntries(PREFERENCE_OPTIONS.map(pref => [pref.id, selectedPrefs.includes(pref.id)]));
     const parsedStart = parseDate(startDate);
     const parsedEnd = parseDate(endDate);
-    const formattedStartDate = parsedStart ? formatToISODate(parsedStart) : startDate;
-    const formattedEndDate = parsedEnd ? formatToISODate(parsedEnd) : endDate;
-
-    const formattedCartItems = itemsToSubmit.map((it, idx) => ({
-      place: it.place,
-      day_number: it.day_number || 0,
-      order_index: it.order_index || (idx + 1),
-      custom_cost: it.custom_cost,
-      pricing_option: it.pricing_option,
-      startHour: it.startHour,
-      startMinute: it.startMinute,
-      durationMinutes: it.durationMinutes,
+    const cart = selectedPlaces.map((item, index) => ({
+      ...item,
+      order_index: item.order_index || index + 1,
+      ...(item.day_number > 0 && item.startHour !== undefined
+        ? getCalendarTimeRange(item.startHour, item.startMinute ?? 0, item.durationMinutes ?? 90)
+        : {}),
     }));
 
-    if (mode === 'ai_auto') {
-      setLoading(true);
-      setLoadingStage(0);
-
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      const stageInterval = setInterval(() => {
-        setLoadingStage(prev => {
-          if (prev < LOADING_STAGES.length - 1) return prev + 1;
-          clearInterval(stageInterval);
-          return prev;
-        });
-      }, 1800);
-
-      try {
-        const res = await api.post('/trips', {
-          title: title || `Du hí ${destinationCity}`,
-          destination_city: destinationCity,
-          start_date: formattedStartDate,
-          end_date: formattedEndDate,
-          budget_total: budgetTotal,
-          traveler_count: travelerCount,
-          traveler_type: travelerType,
-          preferences: formattedPrefs,
-          health_conditions: healthConditions,
-          special_requirements: fullSpecialRequirements,
-          ai_provider: useProWorkspace ? (selectedAiProvider || 'custom_openai') : selectedAiProvider,
-          is_ai_pro: willUsePro,
-          use_pro_workspace: Boolean(useProWorkspace),
-          creation_mode: 'ai_auto',
-          cart_items: formattedCartItems,
-          ...(draftTripId ? { draft_id: draftTripId } : {}),
-        }, { signal: controller.signal, timeout: 120000 });
-        clearInterval(stageInterval);
-        const targetTripId = res.data?.id || draftTripId;
-        if (typeof targetTripId !== 'string' || !targetTripId.trim()) {
-          throw new Error('Máy chủ chưa trả mã chuyến đi. Vui lòng kiểm tra danh sách chuyến đi trước khi thử tạo lại.');
-        }
-        await clearCache('trips');
-        if (draftTripId && targetTripId) {
-          await broadcastTripFinalized(targetTripId);
-        }
-        const granted = await requestNotificationPermission();
-        if (granted && targetTripId) {
-          await scheduleTripReminder(
-            targetTripId,
-            title || `Du hí ${destinationCity}`,
-            startDate,
-          );
-        }
-        router.replace(APP_ROUTES.TRIP_DETAIL(targetTripId) as any);
-      } catch (err: any) {
-        clearInterval(stageInterval);
-        setLoading(false);
-        if (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED') return;
-        if (err.response?.status === 403 || err.response?.data?.code === 'requires_premium') {
-          setShowPremiumModal(true);
-        }
-        setErrorMsg(parseErrorMessage(err, 'Có lỗi xảy ra khi tạo chuyến đi'));
-      }
-    } else {
-      // mode === 'manual': Không gọi AI, tạo ngay chuyến đi và đưa các địa điểm vào ngày 1 để khách tự sắp xếp, chuyển ngay sang trang chi tiết chuyến đi.
-      setLoading(true);
-      setLoadingStage(4);
-      try {
-        const res = await api.post('/trips', {
-          title: title || `Du hí ${destinationCity} (Tự sắp xếp)`,
-          destination_city: destinationCity,
-          start_date: formattedStartDate,
-          end_date: formattedEndDate,
-          budget_total: budgetTotal,
-          traveler_count: travelerCount,
-          traveler_type: travelerType,
-          preferences: formattedPrefs,
-          health_conditions: healthConditions,
-          special_requirements: fullSpecialRequirements,
-          creation_mode: 'manual',
-          is_finalizing: true,
-          ai_provider: useProWorkspace ? (selectedAiProvider || 'custom_openai') : selectedAiProvider,
-          is_ai_pro: willUsePro,
-          use_pro_workspace: Boolean(useProWorkspace),
-          cart_items: formattedCartItems,
-          ...(draftTripId ? { draft_id: draftTripId } : {}),
-        }, { timeout: 120000 });
-        const targetTripId = res.data?.id || draftTripId;
-        if (typeof targetTripId !== 'string' || !targetTripId.trim()) {
-          throw new Error('Máy chủ chưa trả mã chuyến đi. Vui lòng kiểm tra danh sách chuyến đi trước khi thử tạo lại.');
-        }
-        await clearCache('trips');
-        if (draftTripId && targetTripId) {
-          await broadcastTripFinalized(targetTripId);
-        }
-        router.replace(APP_ROUTES.TRIP_DETAIL(targetTripId) as any);
-      } catch (err: any) {
-        setLoading(false);
-        if (err.response?.status === 403 || err.response?.data?.code === 'requires_premium') {
-          setShowPremiumModal(true);
-        }
-        setErrorMsg(parseErrorMessage(err, 'Có lỗi xảy ra khi tạo chuyến đi thủ công'));
-      }
+    creatingTripRef.current = true;
+    setErrorMsg('');
+    setLoading(true);
+    setLoadingStage(mode === 'manual' ? 4 : 0);
+    const progress = mode === 'ai_auto'
+      ? setInterval(() => setLoadingStage(stage => Math.min(stage + 1, LOADING_STAGES.length - 1)), 1800)
+      : undefined;
+    try {
+      const { data } = await api.post('/trips', {
+        title: title || 'Du hí ' + destinationCity,
+        destination_city: destinationCity,
+        start_date: parsedStart ? formatToISODate(parsedStart) : startDate,
+        end_date: parsedEnd ? formatToISODate(parsedEnd) : endDate,
+        budget_total: budgetTotal,
+        budget_breakdown: budgetBreakdown,
+        traveler_count: travelerCount,
+        traveler_type: travelerType,
+        preferences: { ...tripPreferences, is_ai_pro: true, ai_tier: 'pro', use_local_data: true, use_pro_workspace: true },
+        health_conditions: healthConditions,
+        special_requirements: specialRequirements,
+        creation_mode: mode,
+        is_finalizing: true,
+        ...(mode === 'manual' && { keep_unscheduled_places: true }),
+        is_ai_pro: true,
+        use_pro_workspace: true,
+        cart_items: cart,
+        ...(draftTripId ? { draft_id: draftTripId } : {}),
+      }, { timeout: 120000 });
+      if (!data?.id) throw new Error('Máy chủ chưa trả mã chuyến đi.');
+      await clearCache('trips');
+      if (draftTripId) await broadcastTripFinalized(data.id).catch(() => {});
+      router.replace(APP_ROUTES.TRIP_DETAIL(data.id) as any);
+    } catch (err: any) {
+      if (err.response?.data?.requires_premium || err.response?.data?.code === 'requires_premium') setShowPremiumModal(true);
+      setErrorMsg(parseErrorMessage(err, 'Chưa tạo được chuyến đi. Vui lòng thử lại.'));
+    } finally {
+      if (progress) clearInterval(progress);
+      creatingTripRef.current = false;
+      setLoading(false);
     }
   };
 
@@ -1948,11 +1584,6 @@ export default function TripWizard() {
 
       setStartDate(formatToISODate(tomorrow));
       setEndDate(formatToISODate(endDay));
-
-      if (params.budget) {
-        const b = parseInt(params.budget, 10);
-        if (!isNaN(b) && b > 0) setBudgetTotal(b);
-      }
 
       if (params.theme) {
         const themeDecoded = decodeURIComponent(params.theme);
@@ -2009,13 +1640,7 @@ export default function TripWizard() {
   // Clear budget errors when budget or traveler count changes to keep the Next/Submit button enabled
   useEffect(() => {
     setErrorMsg('');
-  }, [budgetTotal, travelerCount]);
-
-  const handlePrefToggle = (id: string) => {
-    setSelectedPrefs(prev =>
-      prev.includes(id) ? prev.filter(p => p !== id) : [...prev, id]
-    );
-  };
+  }, [budgetTotal, allocatedBudget, travelerCount]);
 
   const handleTravelerTypeChange = (value: string) => {
     setTravelerType(value);
@@ -2054,24 +1679,23 @@ export default function TripWizard() {
       }
     }
     if (step === 2) {
+      if (allocatedBudget > budgetTotal) {
+        setErrorMsg('Tổng các hạng mục đang vượt ngân sách. Hãy tăng tổng hoặc giảm phần phân bổ.');
+        return;
+      }
       if (budgetTotal <= 0) {
         setErrorMsg('Vui lòng nhập tổng ngân sách lớn hơn 0');
         return;
       }
-      const { minBudget, daysCount, nightsCount } = calculateMinimumBudget(startDate, endDate, travelerCount);
-      if (budgetTotal < minBudget) {
-        setErrorMsg(`Ngân sách tối thiểu dự kiến cho chuyến đi ${daysCount} ngày (${nightsCount} đêm) của ${travelerCount} khách là ${new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(minBudget)} (bao gồm chỗ nghỉ bình dân dorm và chi phí ăn uống tối thiểu). Vui lòng nâng ngân sách để tiếp tục.`);
+      setErrorMsg('');
+      if (!canAccessWorkspace) {
+        setShowPremiumModal(true);
         return;
       }
-    }
-    if (step === 3) {
-      if (customPrefInput.trim()) {
-        const trimmedPref = customPrefInput.trim();
-        if (!selectedPrefs.includes(trimmedPref)) {
-          setSelectedPrefs(prev => [...prev, trimmedPref]);
-        }
-        setCustomPrefInput('');
-      }
+      setUseProWorkspace(true);
+      setStep(4);
+      mainScrollViewRef.current?.scrollTo({ y: 0, animated: false });
+      return;
     }
     setErrorMsg('');
     setStep(prev => prev + 1);
@@ -2081,127 +1705,11 @@ export default function TripWizard() {
   const handlePrev = () => {
     setErrorMsg('');
     // Nếu đang ở Pro Workspace tại step 2, bấm quay lại hoặc chuyển mode
-    setStep(prev => prev - 1);
+    setStep(prev => prev === 4 ? 2 : prev - 1);
     mainScrollViewRef.current?.scrollTo({ y: 0, animated: false });
   };
 
-  const handleSubmit = async () => {
-    setErrorMsg('');
-    const { minBudget, daysCount, nightsCount } = calculateMinimumBudget(startDate, endDate, travelerCount);
-    if (budgetTotal < minBudget) {
-      setErrorMsg(`Ngân sách tối thiểu dự kiến cho chuyến đi ${daysCount} ngày (${nightsCount} đêm) của ${travelerCount} khách là ${new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(minBudget)}. Vui lòng quay lại bước 2 để nâng ngân sách.`);
-      setStep(2);
-      return;
-    }
-
-    setLoading(true);
-    setLoadingStage(0);
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const stageInterval = setInterval(() => {
-      setLoadingStage(prev => {
-        if (prev < LOADING_STAGES.length - 1) return prev + 1;
-        clearInterval(stageInterval);
-        return prev;
-      });
-    }, 1800);
-
-    const formattedPrefs = PREFERENCE_OPTIONS.reduce((acc, pref) => {
-      acc[pref.id] = selectedPrefs.includes(pref.id);
-      return acc;
-    }, {} as Record<string, any>);
-
-    const willUsePro = Boolean(useProWorkspace || useProForTrip || selectedAiProvider === 'custom_openai');
-    formattedPrefs.is_ai_pro = willUsePro;
-    formattedPrefs.ai_tier = willUsePro ? 'pro' : 'standard';
-    formattedPrefs.use_local_data = willUsePro;
-    if (useProWorkspace) {
-      formattedPrefs.use_pro_workspace = true;
-    }
-
-    const fullSpecialRequirements = [
-      specialRequirements,
-      lodgingPreference === 'single'
-        ? 'Sở thích lưu trú: Ở cố định một chỗ'
-        : 'Sở thích lưu trú: Đổi nhiều khách sạn để trải nghiệm'
-    ].filter(Boolean).join('\n');
-
-    const parsedStart = parseDate(startDate);
-    const parsedEnd = parseDate(endDate);
-    const formattedStartDate = parsedStart ? formatToISODate(parsedStart) : startDate;
-    const formattedEndDate = parsedEnd ? formatToISODate(parsedEnd) : endDate;
-
-    try {
-      const res = await api.post('/trips', {
-        title: title || `Du hí ${destinationCity}`,
-        destination_city: destinationCity,
-        start_date: formattedStartDate,
-        end_date: formattedEndDate,
-        budget_total: budgetTotal,
-        traveler_count: travelerCount,
-        traveler_type: travelerType,
-        preferences: formattedPrefs,
-        health_conditions: healthConditions,
-        special_requirements: fullSpecialRequirements,
-        ai_provider: useProWorkspace ? (selectedAiProvider || 'custom_openai') : selectedAiProvider,
-        is_ai_pro: willUsePro,
-        use_pro_workspace: Boolean(useProWorkspace),
-        ...(draftTripId ? { draft_id: draftTripId } : {}),
-      }, { signal: controller.signal, timeout: 120000 });
-      clearInterval(stageInterval);
-      // Invalidate trips cache + schedule reminder notification
-      const targetTripId = res.data?.id || draftTripId;
-      if (typeof targetTripId !== 'string' || !targetTripId.trim()) {
-        throw new Error('Máy chủ chưa trả mã chuyến đi. Vui lòng kiểm tra danh sách chuyến đi trước khi thử tạo lại.');
-      }
-      await clearCache('trips');
-      if (draftTripId && targetTripId) {
-        await broadcastTripFinalized(targetTripId);
-      }
-      const granted = await requestNotificationPermission();
-      if (granted && targetTripId) {
-        await scheduleTripReminder(
-          targetTripId,
-          title || `Du hí ${destinationCity}`,
-          startDate,
-        );
-      }
-      router.replace(APP_ROUTES.TRIP_DETAIL(targetTripId) as any);
-    } catch (err: any) {
-      clearInterval(stageInterval);
-      setLoading(false);
-      // Ignore abort errors (user cancelled)
-      if (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED') return;
-      if (err.response?.status === 403 || err.response?.data?.code === 'requires_premium') {
-        setShowPremiumModal(true);
-      }
-      setErrorMsg(parseErrorMessage(err, 'Có lỗi xảy ra khi tạo chuyến đi'));
-      setStep(4);
-    }
-  };
-
-  if (isAdmin) {
-    return (
-      <View className="flex-1 bg-brand-bg items-center justify-center p-6 gap-4">
-        <ActivityIndicator size="large" color={BRAND_COLORS.primary} />
-        <Text className="text-base font-bold text-brand-text">Tài khoản Quản trị viên (Admin)</Text>
-        <Text className="text-xs text-brand-textSoft text-center max-w-sm">
-          Quản trị viên chuyên tâm quản trị hệ thống và không tạo chuyến đi cá nhân. Đang chuyển hướng về Bảng Quản Trị...
-        </Text>
-        <Pressable
-          onPress={() => router.replace(APP_ROUTES.ADMIN as any)}
-          className="mt-2 px-5 py-2.5 rounded-xl bg-brand-primary"
-          style={{ cursor: 'pointer' as any }}
-        >
-          <Text className="text-white text-xs font-bold">Vào Bảng Quản Trị ngay →</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (loading) return <LoadingScreen stage={loadingStage} onCancel={handleCancelLoading} />;
+  if (loading) return <LoadingScreen stage={loadingStage} />;
 
   return (
     <KeyboardAvoidingView
@@ -2238,7 +1746,7 @@ export default function TripWizard() {
             </Pressable>
 
             <View className="flex-row gap-1.5">
-              {[1, 2, 3, 4].map(idx => (
+              {[1, 2, 4].map(idx => (
                 <View
                   key={idx}
                   className="h-1.5 rounded-full"
@@ -2300,64 +1808,8 @@ export default function TripWizard() {
                     className="font-display font-extrabold text-2xl"
                     style={{ color: '#0f4c5c' }}
                   >
-                    Bạn muốn đi du lịch ở đâu?
+                    Thông tin chuyến đi
                   </Text>
-
-                  {/* City Dropdown picker [Mục 2] */}
-                  <View className="gap-2">
-                    <View className="flex-row items-center gap-1.5">
-                      <MapPin size={14} color="#0f4c5c" />
-                      <Text className="text-sm font-bold text-brand-textSoft">Điểm đến (Chọn Thành Phố)</Text>
-                    </View>
-                    {Platform.OS === 'web' ? (
-                      <select
-                        value={destinationCity}
-                        onChange={(e) => setDestinationCity(e.target.value)}
-                        style={{
-                          width: '100%',
-                          padding: '12px 16px',
-                          borderRadius: '12px',
-                          border: '1px solid #E5EAE7',
-                          backgroundColor: '#F8F9FA',
-                          fontSize: '14px',
-                          fontWeight: 'bold',
-                          color: '#0f4c5c',
-                          outline: 'none',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {VIETNAMESE_CITIES.map((city) => (
-                          <option key={city} value={city}>
-                            📍 {city}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <View style={{ borderWidth: 1, borderColor: 'rgba(27,36,32,0.15)', borderRadius: 12, overflow: 'hidden', backgroundColor: '#FBF5EA' }}>
-                        <Pressable
-                          onPress={() => setShowCityPickerModal(true)}
-                          style={{ paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
-                        >
-                          <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 14, color: '#1B2420' }}>
-                            📍 {destinationCity}
-                          </Text>
-                          <ChevronDown size={16} color="#1B2420" />
-                        </Pressable>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* Dates */}
-                  <View className="flex-col sm:flex-row gap-3">
-                    <View className="w-full sm:flex-1 gap-1.5">
-                      <Text className="text-sm font-bold text-brand-textSoft">Ngày đi</Text>
-                      <DateInput value={startDate} onChange={setStartDate} placeholder="YYYY-MM-DD" min={getTodayString()} />
-                    </View>
-                    <View className="w-full sm:flex-1 gap-1.5">
-                      <Text className="text-sm font-bold text-brand-textSoft">Ngày về</Text>
-                      <DateInput value={endDate} onChange={setEndDate} placeholder="YYYY-MM-DD" min={getTodayString()} />
-                    </View>
-                  </View>
 
                   {/* Title (optional) */}
                   <View className="gap-1.5">
@@ -2370,6 +1822,56 @@ export default function TripWizard() {
                       placeholderTextColor={BRAND_COLORS.textMuted}
                     />
                   </View>
+                  <TripDateRange
+                    start={startDate} end={endDate} today={getTodayString()}
+                    onChange={(start, end) => { setStartDate(start); setEndDate(end); }}
+                  />
+                {/* Traveler type */}
+                <View className="gap-2">
+                  <Text className="text-sm font-bold text-brand-textSoft">Loại thành viên</Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    {TRAVELER_TYPES.map(t => (
+                      <Pressable
+                        key={t.value}
+                        onPress={() => handleTravelerTypeChange(t.value)}
+                        className={`px-4 py-2.5 rounded-xl border ${travelerType === t.value
+                          ? 'bg-brand-primary border-brand-primary'
+                          : 'bg-brand-bg border-brand-line'}`}
+                      >
+                        <Text
+                          className={`text-sm font-semibold ${travelerType === t.value ? 'text-white' : 'text-brand-textSoft'}`}
+                        >
+                          {t.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  {(travelerType === TravelerType.SOLO || travelerType === TravelerType.COUPLE) && (
+                    <Text className="text-xs font-semibold text-brand-primary">
+                      {travelerType === TravelerType.SOLO
+                        ? 'ℹ️ Đã tự động thiết lập 1 người (Đi một mình).'
+                        : 'ℹ️ Đã tự động thiết lập 2 người (Cặp đôi).'}
+                    </Text>
+                  )}
+                </View>
+
+                {/* Traveler count (only for group/family/friends) */}
+                {travelerType !== 'solo' && travelerType !== 'couple' && (
+                  <View className="gap-1.5">
+                    <Text className="text-sm font-bold text-brand-textSoft">Số lượng khách (Tối thiểu 3)</Text>
+                    <TextInput
+                      value={String(travelerCount)}
+                      onChangeText={v => {
+                        const n = parseInt(v) || 3;
+                        setTravelerCount(n < 3 ? 3 : n);
+                      }}
+                      keyboardType="numeric"
+                      className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm font-semibold bg-brand-bg text-brand-text"
+                      placeholderTextColor={BRAND_COLORS.textMuted}
+                    />
+                  </View>
+                )}
+
                 </View>
               </Reveal>
             )}
@@ -2382,230 +1884,26 @@ export default function TripWizard() {
                     className="font-display font-extrabold text-2xl"
                     style={{ color: '#0f4c5c' }}
                   >
-                    Đoàn đi và Ngân sách
+                    Ngân sách
                   </Text>
 
-                      {/* Traveler type */}
-                      <View className="gap-2">
-                        <Text className="text-sm font-bold text-brand-textSoft">Loại thành viên</Text>
-                        <View className="flex-row flex-wrap gap-2">
-                          {TRAVELER_TYPES.map(t => (
-                            <Pressable
-                              key={t.value}
-                              onPress={() => handleTravelerTypeChange(t.value)}
-                              className={`px-4 py-2.5 rounded-xl border ${travelerType === t.value
-                                ? 'bg-brand-primary border-brand-primary'
-                                : 'bg-brand-bg border-brand-line'}`}
-                            >
-                              <Text
-                                className={`text-sm font-semibold ${travelerType === t.value ? 'text-white' : 'text-brand-textSoft'}`}
-                              >
-                                {t.label}
-                              </Text>
-                            </Pressable>
-                          ))}
-                        </View>
-                        {(travelerType === TravelerType.SOLO || travelerType === TravelerType.COUPLE) && (
-                          <Text className="text-xs font-semibold text-brand-primary">
-                            {travelerType === TravelerType.SOLO
-                              ? 'ℹ️ Đã tự động thiết lập 1 người (Đi một mình).'
-                              : 'ℹ️ Đã tự động thiết lập 2 người (Cặp đôi).'}
-                          </Text>
-                        )}
-                      </View>
-
-                      {/* Traveler count (only for group/family/friends) */}
-                      {travelerType !== 'solo' && travelerType !== 'couple' && (
-                        <View className="gap-1.5">
-                          <Text className="text-sm font-bold text-brand-textSoft">Số lượng khách (Tối thiểu 3)</Text>
-                          <TextInput
-                            value={String(travelerCount)}
-                            onChangeText={v => {
-                              const n = parseInt(v) || 3;
-                              setTravelerCount(n < 3 ? 3 : n);
-                            }}
-                            keyboardType="numeric"
-                            className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm font-semibold bg-brand-bg text-brand-text"
-                            placeholderTextColor={BRAND_COLORS.textMuted}
-                          />
-                        </View>
-                      )}
-
-                      {/* Budget */}
-                      <View className="gap-1.5">
-                        <View className="flex-row justify-between items-center">
-                          <Text className="text-sm font-bold text-brand-textSoft">Tổng ngân sách (VND)</Text>
-                          <Text className="text-xs font-semibold text-brand-primary">
-                            {new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(budgetTotal)}
-                          </Text>
-                        </View>
-                        <View className="flex-row items-center gap-3">
-                          <TextInput
-                            value={budgetTotal > 0 ? new Intl.NumberFormat('vi-VN').format(budgetTotal) : ''}
-                            onChangeText={v => setBudgetTotal(parseInt(v.replace(/\D/g, ''), 10) || 0)}
-                            keyboardType="numeric"
-                            className="flex-1 px-4 py-3 rounded-xl border border-brand-line text-sm font-semibold bg-brand-bg text-brand-text"
-                            placeholderTextColor={BRAND_COLORS.textMuted}
-                          />
-                          <DollarSign size={18} color={BRAND_COLORS.primary} />
-                        </View>
-                        <Text className="text-[10px] text-brand-textMuted">
-                          Gợi ý: Tối thiểu ~1,500,000đ/ngày để có trải nghiệm tốt.
-                        </Text>
-
-                        {/* Component Phân bổ ngân sách theo Tag với Nút Tự động chia */}
-                        <BudgetBreakdown
-                          totalBudget={budgetTotal}
-                          breakdown={budgetBreakdown}
-                          onChange={setBudgetBreakdown}
-                        />
-                      </View>
-
-                      {/* Lodging Preference */}
-                      <View className="gap-2 mt-2">
-                        <Text className="text-sm font-bold text-brand-textSoft">Sở thích lưu trú</Text>
-                        <View className="flex-row gap-3">
-                          <Pressable
-                            onPress={() => setLodgingPreference('single')}
-                            className={`flex-1 px-4 py-3 rounded-xl border ${lodgingPreference === 'single'
-                              ? 'bg-brand-primary border-brand-primary'
-                              : 'bg-brand-bg border-brand-line'}`}
-                          >
-                            <Text
-                              className={`text-xs font-bold text-center ${lodgingPreference === 'single' ? 'text-white' : 'text-brand-textSoft'}`}
-                            >
-                              Ở cố định 1 chỗ
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => setLodgingPreference('multiple')}
-                            className={`flex-1 px-4 py-3 rounded-xl border ${lodgingPreference === 'multiple'
-                              ? 'bg-brand-primary border-brand-primary'
-                              : 'bg-brand-bg border-brand-line'}`}
-                          >
-                            <Text
-                              className={`text-xs font-bold text-center ${lodgingPreference === 'multiple' ? 'text-white' : 'text-brand-textSoft'}`}
-                            >
-                              Đổi nhiều nơi
-                            </Text>
-                          </Pressable>
-                        </View>
-                        <Text className="text-[10px] text-brand-textMuted">
-                          {lodgingPreference === 'single'
-                            ? 'Gợi ý: Ở cố định giúp tối ưu hóa chi phí lưu trú và di chuyển thuận tiện hơn.'
-                            : 'Lưu ý: Thay đổi chỗ ở có thể tăng chi phí và công sức nhận/trả phòng.'}
-                        </Text>
-                      </View>
-                    </View>
-              </Reveal>
-            )}
-
-            {/* ── STEP 3: Preferences ── */}
-            {step === 3 && (
-              <Reveal>
-                <View className="gap-6">
-                  <Text
-                    className="font-display font-extrabold text-2xl"
-                    style={{ color: '#0f4c5c' }}
-                  >
-                    Bạn mong muốn trải nghiệm điều gì?
-                  </Text>
-
-                  <View className="gap-2">
-                    <Text className="text-sm font-bold text-brand-textSoft">Chọn các sở thích (Chọn nhiều)</Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                      {PREFERENCE_OPTIONS.map(pref => {
-                        const selected = selectedPrefs.includes(pref.id);
-                        return (
-                          <Pressable
-                            key={pref.id}
-                            onPress={() => handlePrefToggle(pref.id)}
-                            style={{
-                              flexBasis: '48%',
-                              flexGrow: 1,
-                              maxWidth: '49%',
-                              paddingHorizontal: 10,
-                              paddingVertical: 9,
-                              borderRadius: 12,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                            className={`border ${selected
-                              ? 'bg-brand-primary border-brand-primary'
-                              : 'bg-brand-bg border-brand-line/50'}`}
-                          >
-                            <Text
-                              style={{ fontSize: 12.5, textAlign: 'center' }}
-                              className={`font-semibold ${selected ? 'text-white' : 'text-brand-textSoft'}`}
-                            >
-                              {pref.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-
-                      {/* Display custom added tags in wizard */}
-                      {selectedPrefs
-                        .filter(p => !PREFERENCE_OPTIONS.some(opt => opt.id === p))
-                        .map((customTag, idx) => (
-                          <Pressable
-                            key={idx}
-                            onPress={() => handlePrefToggle(customTag)}
-                            style={{
-                              flexBasis: '48%',
-                              flexGrow: 1,
-                              maxWidth: '49%',
-                              paddingHorizontal: 10,
-                              paddingVertical: 9,
-                              borderRadius: 12,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                            className="bg-brand-accent border border-brand-accent"
-                          >
-                            <Text style={{ fontSize: 12.5, textAlign: 'center' }} className="font-bold text-white">✨ {customTag} ✕</Text>
-                          </Pressable>
-                        ))}
-                    </View>
-                  </View>
-
-                  {/* Custom tag input in wizard */}
-                  <View className="gap-2 pt-2 border-t border-brand-line/30">
-                    <Text className="text-xs font-bold text-brand-textSoft">Hoặc tự nhập sở thích trải nghiệm riêng:</Text>
-                    <View className="flex-row gap-2">
-                      <TextInput
-                        value={customPrefInput}
-                        onChangeText={setCustomPrefInput}
-                        placeholder="VD: Bắn cung, Ngắm hoàng hôn..."
-                        className="flex-1 px-4 py-2.5 rounded-xl border border-brand-line text-sm bg-brand-bg text-brand-text"
-                        placeholderTextColor={BRAND_COLORS.textMuted}
-                      />
-                      <Pressable
-                        onPress={() => {
-                          if (customPrefInput.trim() && !selectedPrefs.includes(customPrefInput.trim())) {
-                            setSelectedPrefs(prev => [...prev, customPrefInput.trim()]);
-                            setCustomPrefInput('');
-                          }
-                        }}
-                        disabled={!customPrefInput.trim()}
-                        className="px-5 py-2.5 rounded-xl bg-brand-accent justify-center items-center"
-                        style={{ opacity: customPrefInput.trim() ? 1 : 0.6 }}
-                      >
-                        <Text className="text-xs font-bold text-white">+ Thêm</Text>
-                      </Pressable>
-                    </View>
-                  </View>
+                  {Number(params.budget) > 0 && (
+                    <Text className="text-sm text-brand-textSoft">Ngân sách gợi ý {Number(params.budget).toLocaleString('vi-VN')} đ</Text>
+                  )}
+                  <BudgetBreakdown breakdown={budgetBreakdown} onChange={setBudgetBreakdown}
+                    total={manualBudgetTotal} onTotalChange={setManualBudgetTotal} />
+                  {canAccessWorkspace && (
+                    <Text className="text-xs text-brand-textSoft">{paymentStatus?.annualUntil ? 'Live Map nằm trong gói Pro Gia Đình.' : 'Live Map dùng 1 lượt Pro khi bạn chốt chuyến đi.'}</Text>
+                  )}
                 </View>
               </Reveal>
             )}
-
             {/* ── STEP 4: Setup & Schedule (Pro Workspace or Standard AI) ── */}
             {step === 4 && (
               <Reveal>
                 <View className="gap-6">
                   {/* Mode header / Group Collaboration Bar at the top of Step 4 */}
                   {!canAccessWorkspace ? (
-                    // Banner for Free user
                     <View className="p-4 rounded-2xl bg-[#FFFBF0] border border-[#F5D599] flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
                       <View className="w-full sm:flex-1 gap-1">
                         <View className="flex-row items-center gap-1.5">
@@ -2710,7 +2008,7 @@ export default function TripWizard() {
                     </View>
                   ) : null}
 
-                  {(useProWorkspace || useProForTrip || selectedAiProvider === 'custom_openai') && (
+                  {useProWorkspace && (
                     <View testID="local-data-automatic" className="p-4 rounded-2xl border border-brand-line bg-brand-bgAlt gap-2">
                       <Text className="text-sm font-bold text-brand-text">AI Pro tự động bổ sung địa điểm bản địa</Text>
                       <Text className="text-xs text-brand-textSoft">Địa điểm đã xác minh tại {destinationCity || 'điểm đến'} được ghép với địa điểm thông thường và loại trùng trước khi AI lập lịch trình.</Text>
@@ -2732,7 +2030,7 @@ export default function TripWizard() {
                           Đang phân tích ngân sách {new Intl.NumberFormat('vi-VN').format(budgetTotal)} đ và sở thích "{selectedPrefs.join(', ') || 'ẩm thực, trải nghiệm'}" tại {destinationCity} để gợi ý các địa điểm chất lượng cao, tọa độ chuẩn xác.
                         </Text>
                       </View>
-                    ) : workspaceStage === 'collecting' ? (
+                    ) : (
                       /* BƯỚC 4A: GỢI Ý ĐỊA ĐIỂM TỪ AI ĐỂ NGƯỜI DÙNG TỰ CHỌN VÀO GIỎ */
                       <View className="gap-5">
                         {/* Header giải thích */}
@@ -2882,7 +2180,7 @@ export default function TripWizard() {
                                                   (normalizePlaceKey(it.place.name) === normalizePlaceKey(p.name) && it.place.category === p.category)
                                               );
                                               if (!match) {
-                                                const cost = p.estimated_cost || (p.price_level ? p.price_level * 50000 : 50000);
+                                                const cost = p.estimated_cost ?? null;
                                                 updated.push({
                                                   place: p,
                                                   pricing_option: 'auto',
@@ -2973,7 +2271,6 @@ export default function TripWizard() {
                                           (normalizePlaceKey(it.place.name) === normalizePlaceKey(place.name) && it.place.category === place.category)
                                         );
                                         const isInCart = Boolean(cartMatch);
-                                        const cost = place.estimated_cost || 50000;
                                         const isHovered = hoveredPoolPlaceId === place.id;
                                         const addedByText = cartMatch?.added_by_id === user?.id
                                           ? 'Bạn'
@@ -3021,7 +2318,7 @@ export default function TripWizard() {
                                                     </View>
                                                   )}
                                                   <Text className="text-xs font-extrabold text-emerald-700">
-                                                    {new Intl.NumberFormat('vi-VN').format(cost)} đ
+                                                    {formatPlacePrice(place)}
                                                   </Text>
                                                   {isInCart && (
                                                     <View className="px-1.5 py-0.5 rounded-md bg-emerald-100 border border-emerald-300">
@@ -3220,183 +2517,12 @@ export default function TripWizard() {
                         {/* Spacer đệm để địa điểm cuối cùng không bị che khuất */}
                         <View style={{ height: 110 }} />
                       </View>
-                    ) : (
-                      /* BƯỚC 4B: KHÔNG GIAN LẬP LỊCH TRỰC QUAN & BẢN ĐỒ VIVU */
-                      <View className="w-full gap-3">
-                        <View className="flex-row items-center justify-between p-3 rounded-2xl bg-white border border-brand-line/40 shadow-sm">
-                          <View className="flex-row items-center gap-2">
-                            <View className="w-8 h-8 rounded-lg bg-brand-primary items-center justify-center">
-                              <Calendar size={16} color="#FFFFFF" />
-                            </View>
-                            <View>
-                              <Text className="text-xs font-extrabold text-brand-text">
-                                Không gian Lập lịch ViVu ({cartItems.length} địa điểm trong giỏ)
-                              </Text>
-                            </View>
-                          </View>
 
-                          <Pressable
-                            testID="btn-back-to-pick-places"
-                            onPress={handleBackToCollecting}
-                            className="px-3.5 py-1.5 rounded-xl bg-brand-bgAlt border border-brand-line/50 flex-row items-center gap-1.5 active:opacity-80"
-                          >
-                            <Plus size={13} color={BRAND_COLORS.primary} />
-                            <Text className="text-xs font-bold text-brand-primary">← Chọn thêm / bớt địa điểm vào giỏ</Text>
-                          </Pressable>
-                        </View>
-
-                        <GoogleCalendarWorkspace
-                          cityName={destinationCity}
-                          travelerCount={travelerCount}
-                          totalBudget={budgetTotal}
-                          budgetBreakdown={budgetBreakdown}
-                          daysCount={daysCount}
-                          initialEvents={calendarInitialEvents}
-                          standbyPlaces={calendarStandbyPlaces}
-                          onEventsChange={handleCalendarEventsChange}
-                          onEventDelta={handleEventDelta}
-                          externalDelta={externalDelta}
-                          onSave={handleSaveCalendarWorkspace}
-                          onBackToCollecting={handleBackToCollecting}
-                          readOnly={false}
-                          isOwner={isGroupDraftOwner}
-                        />
-                      </View>
                     )
                   ) : (
-                    /* STANDARD 1-CLICK AI CONFIG */
-                    <View className="gap-6">
-                      <Text className="font-display font-extrabold text-2xl text-brand-text">
-                        Yêu cầu đặc biệt & Xác nhận
-                      </Text>
-
-                      <View className="gap-1.5">
-                        <View className="flex-row items-center gap-1.5">
-                          <Heart size={14} color={BRAND_COLORS.primary} />
-                          <Text className="text-sm font-bold text-brand-textSoft">Tình trạng sức khỏe (Nếu có)</Text>
-                        </View>
-                        <TextInput
-                          value={healthConditions}
-                          onChangeText={setHealthConditions}
-                          placeholder="Ví dụ: Người lớn tuổi không đi bộ leo dốc nhiều, bị say xe nhẹ..."
-                          multiline
-                          numberOfLines={3}
-                          className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm bg-brand-bg text-brand-text"
-                          placeholderTextColor={BRAND_COLORS.textMuted}
-                          style={{ minHeight: 80, textAlignVertical: 'top' }}
-                        />
-                      </View>
-
-                      <View className="gap-1.5">
-                        <Text className="text-sm font-bold text-brand-textSoft">Lưu ý / Ràng buộc ăn uống, đi lại</Text>
-                        <TextInput
-                          value={specialRequirements}
-                          onChangeText={setSpecialRequirements}
-                          placeholder="Ví dụ: Ăn chay trường, thích đi các quán ăn vỉa hè bản địa..."
-                          multiline
-                          numberOfLines={3}
-                          className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm bg-brand-bg text-brand-text"
-                          placeholderTextColor={BRAND_COLORS.textMuted}
-                          style={{ minHeight: 80, textAlignVertical: 'top' }}
-                        />
-                      </View>
-
-                      {/* ── LỰA CHỌN AI ENGINE & DÙNG LƯỢT PRO ── */}
-                      <View className="gap-3 p-4 rounded-2xl border border-brand-line/60 bg-brand-bgAlt/40">
-                        <View className="flex-row items-center justify-between flex-wrap gap-2">
-                          <Text className="text-sm font-bold text-brand-text">Lựa chọn Mô hình Trí Tuệ Nhân Tạo (AI)</Text>
-                          <Pressable
-                            onPress={() => setShowPremiumModal(true)}
-                            className="flex-row items-center gap-1 px-2.5 py-1 rounded-full bg-brand-bg border border-brand-line/50"
-                          >
-                            <Crown size={12} color={hasCredits ? BRAND_COLORS.accent : BRAND_COLORS.gold} />
-                            <Text className="text-[10px] font-extrabold" style={{ color: hasCredits ? BRAND_COLORS.accent : BRAND_COLORS.textSoft }}>
-                              {hasCredits ? `Còn ${remainingTrips} lượt Pro` : 'Mua thêm lượt Pro'}
-                            </Text>
-                          </Pressable>
-                        </View>
-
-                        <View className="flex-col sm:flex-row gap-3">
-                          {/* Option 1: AI Tiêu Chuẩn (Mặc định) */}
-                          <Pressable
-                            testID="ai-engine-gemini-card"
-                            onPress={() => {
-                              setSelectedAiProvider('gemini');
-                              setUseProForTrip(false);
-                            }}
-                            className={`w-full sm:flex-1 p-3.5 rounded-xl border flex-col justify-between gap-2.5 ${(!useProForTrip && selectedAiProvider === 'gemini') ? 'bg-brand-primary/10 border-brand-primary' : 'bg-brand-bg border-brand-line/50'}`}
-                          >
-                            <View className="flex-row items-center justify-between">
-                              <View className="flex-row items-center gap-1.5">
-                                <Zap size={14} color={BRAND_COLORS.primary} />
-                                <Text className={`text-xs font-bold ${(!useProForTrip && selectedAiProvider === 'gemini') ? 'text-brand-primary' : 'text-brand-text'}`}>
-                                  AI Tiêu Chuẩn
-                                </Text>
-                              </View>
-                              <View className="px-2 py-0.5 rounded bg-brand-line/20">
-                                <Text className="text-[10px] font-bold text-brand-textSoft">Miễn phí</Text>
-                              </View>
-                            </View>
-                            <Text className="text-xs text-brand-textSoft leading-relaxed">
-                              Tốc độ nhanh, gợi ý điểm đến phổ biến và lịch trình cơ bản.
-                            </Text>
-                          </Pressable>
-
-                          {/* Option 2: AI Pro (Độc quyền cho gói Pro) */}
-                          <Pressable
-                            testID="ai-engine-custom-card"
-                            onPress={() => {
-                              if (hasCredits) {
-                                setShowConfirmAiProModal(true);
-                              } else {
-                                setShowPremiumModal(true);
-                              }
-                            }}
-                            className={`w-full sm:flex-1 p-3.5 rounded-xl border flex-col justify-between gap-2.5 ${(useProForTrip || selectedAiProvider === 'custom_openai') ? 'bg-brand-accent/10 border-brand-accent' : 'bg-brand-bg border-brand-line/50'}`}
-                          >
-                            <View className="flex-row items-center justify-between">
-                              <View className="flex-row items-center gap-1.5">
-                                <Crown size={14} color={BRAND_COLORS.accent} />
-                                <Text className={`text-xs font-bold ${(useProForTrip || selectedAiProvider === 'custom_openai') ? 'text-brand-accent' : 'text-brand-text'}`}>
-                                  AI Pro
-                                </Text>
-                              </View>
-                              {hasCredits ? (
-                                <View className="px-2 py-0.5 rounded bg-brand-accent/20">
-                                  <Text className="text-[10px] font-extrabold text-brand-accent">
-                                    {`CÒN ${remainingTrips} LƯỢT`}
-                                  </Text>
-                                </View>
-                              ) : (
-                                <View className="flex-row items-center gap-1 px-2 py-0.5 rounded bg-brand-line/30">
-                                  <Lock size={10} color={BRAND_COLORS.textSoft} />
-                                  <Text className="text-[10px] font-extrabold text-brand-textSoft">CẦN GÓI PRO</Text>
-                                </View>
-                              )}
-                            </View>
-                            <Text className="text-xs text-brand-textSoft leading-relaxed">
-                              Tối ưu ngân sách sâu, lộ trình thông minh và khám phá điểm đến độc lạ.
-                            </Text>
-                          </Pressable>
-                        </View>
-                      </View>
-
-                      {/* Summary */}
-                      <View className="p-4 rounded-xl bg-brand-bgAlt border border-brand-line/50 gap-2.5">
-                        <Text className="font-bold text-brand-text text-sm border-b border-brand-line/30 pb-2">Tóm tắt hành trình</Text>
-                        <View className="flex-row flex-wrap gap-x-4 gap-y-1.5">
-                          <Text className="text-xs text-brand-textSoft">Điểm đến: <Text className="font-bold text-brand-text">{destinationCity}</Text></Text>
-                          <Text className="text-xs text-brand-textSoft">Thành viên: <Text className="font-bold text-brand-text">{travelerCount} khách ({TRAVELER_TYPES.find(t => t.value === travelerType)?.label || travelerType})</Text></Text>
-                          <Text className="text-xs text-brand-textSoft">Bắt đầu: <Text className="font-bold text-brand-text">{formatDateForDisplay(startDate)}</Text></Text>
-                          <Text className="text-xs text-brand-textSoft">Kết thúc: <Text className="font-bold text-brand-text">{formatDateForDisplay(endDate)}</Text></Text>
-                          <Text className="text-xs text-brand-textSoft">
-                            Ngân sách:{' '}
-                            <Text className="font-bold text-brand-text">
-                              {new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(budgetTotal)}
-                            </Text>
-                          </Text>
-                        </View>
-                      </View>
+                    <View className="gap-3">
+                      <Text className="font-display font-extrabold text-2xl text-brand-text">Lập lịch chuyến đi</Text>
+                      <Text className="text-sm text-brand-textSoft">Dùng Pro để mở Live Map, chọn địa điểm và lập lịch.</Text>
                     </View>
                   )}
                 </View>
@@ -3434,43 +2560,23 @@ export default function TripWizard() {
                     cursor: 'pointer' as any,
                   }}
                 >
-                  <Text className="text-white text-sm font-bold">Tiếp tục</Text>
+                  <Text className="text-white text-sm font-bold">{step === 2 ? 'Tiếp tục tới Live Map' : 'Tiếp tục'}</Text>
                   <ArrowRight size={16} color="white" />
                 </Pressable>
-              ) : !useProWorkspace ? (
-                isGroupMember ? (
-                  <View className="px-5 py-3 rounded-xl bg-gray-200 opacity-80 flex-row items-center gap-2">
-                    <Clock size={16} color="#6B7280" />
-                    <Text className="text-gray-500 text-sm font-bold">
-                      ⏳ Chờ trưởng nhóm tạo lịch trình
-                    </Text>
-                  </View>
-                ) : (
-                  <Pressable
-                    key="wizard-create"
-                    testID="btn-open-create-modal"
-                    onPress={() => setShowScheduleOptionModal(true)}
-                    className="flex-row items-center gap-2 px-6 py-3.5 rounded-xl active:opacity-90 shadow-sm"
-                    style={{
-                      backgroundColor: '#0c77b0',
-                      boxShadow: '0 4px 14px rgba(12, 119, 176, 0.25)' as any,
-                      cursor: 'pointer' as any,
-                    }}
-                  >
-                    <Sparkles size={16} color="white" />
-                    <Text className="text-white text-sm font-bold">
-                      🚀 Tạo lịch trình
-                    </Text>
-                    <ArrowRight size={16} color="white" />
-                  </Pressable>
-                )
-              ) : null}
+              ) : (
+                <Pressable accessibilityRole="button" onPress={() => {
+                  if (canAccessWorkspace) setUseProWorkspace(true);
+                  else setShowPremiumModal(true);
+                }} className="px-5 py-3 rounded-xl bg-brand-primary">
+                  <Text className="text-white text-sm font-bold">{canAccessWorkspace ? 'Mở Live Map' : 'Xem gói Pro'}</Text>
+                </Pressable>
+              )}
             </View>
         </View>
       )}
 
       {/* Sticky Bottom Cart Bar (Thanh cố định ghim ở đáy màn hình, ngoài Reveal để không bị trôi) */}
-      {step === 4 && useProWorkspace && workspaceStage === 'collecting' && cartItems.length > 0 && (
+      {step === 4 && useProWorkspace && cartItems.length > 0 && (
         <View
           onMoveShouldSetResponder={(e) => cartTouchStartY.current - e.nativeEvent.pageY > 20}
           onResponderRelease={(e) => {
@@ -3568,7 +2674,7 @@ export default function TripWizard() {
                   </View>
                 </View>
                 <Text style={{ fontSize: 11, color: '#7A5210', marginTop: 1 }} numberOfLines={1}>
-                  Dự tính: {new Intl.NumberFormat('vi-VN').format(currentCartTotal)} đ / Ngân sách:{' '}
+                  Dự tính: {formatPlaceCost(currentCartTotal)}{cartItems.some(item => item.custom_cost == null) ? ' (còn địa điểm chưa có mốc)' : ''} / Ngân sách:{' '}
                   {new Intl.NumberFormat('vi-VN').format(budgetTotal)} đ
                 </Text>
               </View>
@@ -3592,7 +2698,7 @@ export default function TripWizard() {
                     textAlign: windowWidth < 640 ? 'left' : 'right',
                   }}
                 >
-                  ℹ️ Bạn đang tham gia nhóm chọn giỏ hàng. Chỉ trưởng nhóm mới có quyền chốt danh sách và chuyển sang bước xếp lịch trình.
+                  ℹ️ Bạn đang tham gia nhóm chọn giỏ hàng. Trưởng nhóm sẽ chốt danh sách và mở lịch cho cả nhóm.
                 </Text>
                 <View
                   testID="btn-open-calendar-member-disabled"
@@ -3618,7 +2724,7 @@ export default function TripWizard() {
               <Pressable
                 testID="btn-open-calendar-from-cart"
                 disabled={cartItems.length === 0}
-                onPress={handleCaptainAdvanceToScheduling}
+                onPress={() => void createTripFromSelectedPlaces()}
                 style={{
                   backgroundColor: cartItems.length === 0 ? '#CBD5E1' : BRAND_COLORS.primary,
                   paddingVertical: 12,
@@ -3638,7 +2744,7 @@ export default function TripWizard() {
               >
                 <Calendar size={16} color="#FFFFFF" />
                 <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF', textAlign: 'center' }}>
-                  🚀 Chốt danh sách & Xếp lịch ({cartItems.length} điểm) →
+                  🚀 Tạo chuyến & mở lịch ({cartItems.length} điểm) →
                 </Text>
               </Pressable>
             )}
@@ -3737,7 +2843,7 @@ export default function TripWizard() {
                   ['hotel', 'accommodation', 'homestay', 'resort'].includes(String(it.place.category || '').toLowerCase())
                 );
                 const nights = isHotel ? (item.nights || (hotelItems.length === 1 ? Math.max(1, nightsCount) : 1)) : 1;
-                const itemTotalCost = (Number(item.custom_cost) || 0) * nights;
+                const itemTotalCost = item.custom_cost == null ? null : item.custom_cost * nights;
 
                 return (
                   <View
@@ -3786,7 +2892,7 @@ export default function TripWizard() {
                         </Text>
                       ) : null}
                       <Text style={{ fontSize: 12, fontWeight: '700', color: BRAND_COLORS.primary, marginTop: 4 }}>
-                        💰 {new Intl.NumberFormat('vi-VN').format(itemTotalCost)} đ
+                        💰 {itemTotalCost == null ? formatPlacePrice(place) : formatPlaceCost(itemTotalCost)}
                         {isHotel && nights > 1 ? ` (${nights} đêm)` : ''}
                       </Text>
                     </View>
@@ -3850,37 +2956,47 @@ export default function TripWizard() {
                   }}
                 >
                   <Text style={{ fontSize: 11.5, color: '#64748B', fontStyle: 'italic', textAlign: 'center' }}>
-                    ℹ️ Bạn đang tham gia nhóm. Trưởng nhóm sẽ chốt danh sách và chuyển sang xếp lịch trình.
+                    ℹ️ Bạn đang tham gia nhóm. Trưởng nhóm sẽ mở lịch cho cả nhóm.
                   </Text>
                 </View>
               ) : (
-                <Pressable
-                  testID="btn-confirm-cart-from-sheet"
-                  onPress={() => {
-                    setIsCartSheetOpen(false);
-                    handleCaptainAdvanceToScheduling();
-                  }}
-                  style={{
-                    backgroundColor: BRAND_COLORS.primary,
-                    paddingVertical: 13,
-                    paddingHorizontal: 16,
-                    borderRadius: 14,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
-                    shadowColor: '#000',
-                    shadowOffset: { width: 0, height: 2 },
-                    shadowOpacity: 0.15,
-                    shadowRadius: 4,
-                    elevation: 3,
-                  }}
-                >
-                  <Calendar size={16} color="#FFFFFF" />
-                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>
-                    🚀 Chốt danh sách & Xếp lịch ({cartItems.length} điểm) →
-                  </Text>
-                </Pressable>
+                <>
+                  <Pressable accessibilityRole="button" testID="btn-generate-from-cart"
+                    onPress={() => {
+                      setIsCartSheetOpen(false);
+                      void createTripFromSelectedPlaces('ai_auto');
+                    }}
+                    className="rounded-xl border border-brand-line bg-brand-surface px-4 py-3">
+                    <Text className="text-center text-sm font-bold text-brand-primary">AI xếp lịch</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="btn-confirm-cart-from-sheet"
+                    onPress={() => {
+                      setIsCartSheetOpen(false);
+                      void createTripFromSelectedPlaces();
+                    }}
+                    style={{
+                      backgroundColor: BRAND_COLORS.primary,
+                      paddingVertical: 13,
+                      paddingHorizontal: 16,
+                      borderRadius: 14,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      shadowColor: '#000',
+                      shadowOffset: { width: 0, height: 2 },
+                      shadowOpacity: 0.15,
+                      shadowRadius: 4,
+                      elevation: 3,
+                    }}
+                  >
+                    <Calendar size={16} color="#FFFFFF" />
+                    <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>
+                      🚀 Tạo chuyến & mở lịch ({cartItems.length} điểm) →
+                    </Text>
+                  </Pressable>
+                </>
               )}
             </View>
           </View>
@@ -3893,394 +3009,13 @@ export default function TripWizard() {
         onClose={() => setShowPremiumModal(false)}
         onActivated={() => {
           setShowPremiumModal(false);
-          setSelectedAiProvider('custom_openai');
           refetchStatus();
         }}
         onSuccess={() => {
           setShowPremiumModal(false);
-          setSelectedAiProvider('custom_openai');
           refetchStatus();
         }}
       />
-
-      {/* Modal Lựa chọn sắp xếp lịch trình (Pro Workspace Confirmation) */}
-      <Modal
-        visible={showScheduleOptionModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowScheduleOptionModal(false)}
-      >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', padding: isMobile ? 12 : 20 }}>
-          <View style={{
-            width: isMobile ? '92%' : '100%',
-            maxWidth: isMobile ? 360 : 540,
-            alignSelf: 'center',
-            backgroundColor: '#FFFFFF',
-            borderRadius: isMobile ? 20 : 24,
-            padding: isMobile ? 16 : 24,
-            gap: isMobile ? 14 : 18,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 10 },
-            shadowOpacity: 0.25,
-            shadowRadius: 20,
-            elevation: 10,
-          }}>
-            {/* Modal Header */}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ gap: 4, flex: 1, paddingRight: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Sparkles size={16} color={BRAND_COLORS.primary} />
-                  <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: isMobile ? 15 : 18, color: '#1B2420', flexShrink: 1 }}>
-                    Khởi tạo hành trình {destinationCity}
-                  </Text>
-                </View>
-                <Text style={{ fontSize: 12, color: '#6E7B70', lineHeight: 17 }}>
-                  Vui lòng chọn phương thức khởi tạo lịch trình phù hợp với nhu cầu của bạn:
-                </Text>
-              </View>
-
-              <Pressable
-                onPress={() => setShowScheduleOptionModal(false)}
-                style={{ padding: 6, borderRadius: 999, backgroundColor: '#F3ECDC' }}
-              >
-                <X size={16} color="#6E7B70" />
-              </Pressable>
-            </View>
-
-            {/* 2 Options */}
-            <View style={{ gap: 12 }}>
-              {/* Lựa chọn 1: Tạo nhanh tự động (1-chạm) - Cho tất cả tài khoản */}
-              <Pressable
-                testID="btn-choose-quick-ai"
-                onPress={() => {
-                  setShowScheduleOptionModal(false);
-                  handleSubmit();
-                }}
-                style={({ pressed }) => [{
-                  padding: isMobile ? 12 : 16,
-                  borderRadius: 16,
-                  borderWidth: 1.5,
-                  borderColor: BRAND_COLORS.accent,
-                  backgroundColor: pressed ? 'rgba(226,112,58,0.08)' : 'rgba(226,112,58,0.03)',
-                  gap: 8,
-                }]}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-                    <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(226,112,58,0.12)', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <Sparkles size={18} color={BRAND_COLORS.accent} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 14, color: BRAND_COLORS.accent, flexShrink: 1 }}>
-                        ⚡ Tạo nhanh tự động (1-chạm)
-                      </Text>
-                      <Text style={{ fontSize: 11, color: '#6E7B70', fontWeight: '500' }}>
-                        Miễn phí cho mọi tài khoản
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={{ flexShrink: 0, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: BRAND_COLORS.accent }}>
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>NHANH 5S</Text>
-                  </View>
-                </View>
-
-                <Text style={{ fontSize: 12, color: '#3F4F45', lineHeight: 17, paddingLeft: 0 }}>
-                  AI tự động phân tích sở thích, ngân sách và tạo lịch trình hoàn chỉnh từ A-Z trong vài giây, tối ưu đường đi và thời gian hợp lý.
-                </Text>
-              </Pressable>
-
-              {/* Lựa chọn 2: Map Live & Tự xếp lịch (Dành riêng cho Pro) */}
-              <Pressable
-                testID="btn-choose-workspace-live-modal"
-                onPress={() => {
-                  setShowScheduleOptionModal(false);
-                  if (canAccessWorkspace) {
-                    setShowConfirmLiveMapModal(true);
-                  } else {
-                    setShowPremiumModal(true);
-                  }
-                }}
-                style={({ pressed }) => [{
-                  padding: isMobile ? 12 : 16,
-                  borderRadius: 16,
-                  borderWidth: 1.5,
-                  borderColor: canAccessWorkspace ? BRAND_COLORS.primary : '#F5D599',
-                  backgroundColor: canAccessWorkspace
-                    ? (pressed ? 'rgba(15, 76, 92,0.08)' : 'rgba(15, 76, 92,0.03)')
-                    : '#FFFBF0',
-                  gap: 8,
-                }]}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-                    <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: canAccessWorkspace ? 'rgba(15, 76, 92,0.12)' : 'rgba(212,160,23,0.15)', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <Crown size={18} color={canAccessWorkspace ? BRAND_COLORS.primary : '#D4A017'} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 14, color: canAccessWorkspace ? BRAND_COLORS.primary : '#9A5B00', flexShrink: 1 }}>
-                        🗺️ Không gian Bản đồ Trực quan & Lập lịch
-                      </Text>
-                      <Text style={{ fontSize: 11, color: canAccessWorkspace ? '#0f4c5c' : '#7A5210', fontWeight: '500' }}>
-                        Bản đồ Trực quan & Lịch trình ViVu
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={{ flexShrink: 0, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: canAccessWorkspace ? BRAND_COLORS.primary : '#D4A017', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    {!canAccessWorkspace && <Lock size={10} color="#FFFFFF" />}
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>
-                      {canAccessWorkspace ? (isMobile ? `PRO (${paymentStatus?.remainingTrips ?? 0})` : `ĐÃ MỞ KHÓA PRO (${paymentStatus?.remainingTrips ?? 0} lượt)`) : 'GÓI PRO 🔒'}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={{ fontSize: 12, color: canAccessWorkspace ? '#3F4F45' : '#7A5210', lineHeight: 17, paddingLeft: 0 }}>
-                  {canAccessWorkspace
-                    ? 'Tự do kéo thả địa điểm từ Giỏ hàng vào Lịch trình trực quan, xem đường xe chạy OSRM và cân đối Bảng ngân sách ma trận.'
-                    : 'Đặc quyền thành viên ViVu Pro. Mở khóa Không gian Bản đồ Trực quan & Lịch trình ViVu để tự tay sắp xếp lịch trình trên bản đồ.'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* Cancel Button */}
-            <Pressable
-              onPress={() => setShowScheduleOptionModal(false)}
-              style={{ paddingVertical: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#F3ECDC' }}
-            >
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#1B2420' }}>Đóng</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Modal Xác nhận sử dụng AI Pro */}
-      <Modal
-        visible={showConfirmAiProModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setShowConfirmAiProModal(false);
-          setUseProForTrip(false);
-          setSelectedAiProvider('gemini');
-        }}
-      >
-        <View
-          style={(Platform.OS === 'web' ? {
-            position: 'fixed' as any,
-            top: 0, left: 0, right: 0, bottom: 0,
-            width: '100vw' as any, height: '100vh' as any,
-            zIndex: 9999, justifyContent: 'center', alignItems: 'center',
-            backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)',
-            padding: 20,
-          } : {
-            flex: 1, backgroundColor: 'rgba(0,0,0,0.65)',
-            justifyContent: 'center', alignItems: 'center', padding: 20,
-          }) as any}
-        >
-          <View
-            testID="modal-confirm-ai-pro"
-            style={{
-              width: '100%',
-              maxWidth: 440,
-              backgroundColor: '#FFFFFF',
-              borderRadius: 24,
-              padding: 24,
-              gap: 16,
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 12 },
-              shadowOpacity: 0.25,
-              shadowRadius: 24,
-              elevation: 12,
-              borderWidth: 1,
-              borderColor: '#E2E8F0',
-            }}
-          >
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(226,112,58,0.12)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Crown size={22} color={BRAND_COLORS.accent} />
-                </View>
-                <View>
-                  <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
-                    Xác nhận sử dụng AI Pro
-                  </Text>
-                  <Text style={{ fontSize: 11, color: '#6E7B70', fontWeight: '500' }}>
-                    Đặc quyền mô hình trí tuệ nhân tạo cao cấp
-                  </Text>
-                </View>
-              </View>
-              <Pressable
-                onPress={() => {
-                  setShowConfirmAiProModal(false);
-                  setUseProForTrip(false);
-                  setSelectedAiProvider('gemini');
-                }}
-                style={{ padding: 6, borderRadius: 999, backgroundColor: '#F3ECDC' }}
-              >
-                <X size={16} color="#6E7B70" />
-              </Pressable>
-            </View>
-
-            <View style={{ backgroundColor: '#FFFBEB', padding: 14, borderRadius: 16, borderWidth: 1, borderColor: '#FDE68A', gap: 6 }}>
-              <Text style={{ fontSize: 13, color: '#92400E', fontWeight: '600', lineHeight: 20 }}>
-                Bạn có muốn dùng 1 lượt AI Pro cho chuyến đi này không?
-              </Text>
-              <Text style={{ fontSize: 11, color: '#B45309' }}>
-                ⚡ Lượt Pro khả dụng: {paymentStatus?.remainingTrips ?? 0} lượt
-              </Text>
-            </View>
-
-            <View style={{ gap: 6 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Check size={14} color="#059669" />
-                <Text style={{ fontSize: 12, color: '#334155' }}>Lộ trình sâu sắc, tối ưu kinh phí & đường đi</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Check size={14} color="#059669" />
-                <Text style={{ fontSize: 12, color: '#334155' }}>Gợi ý địa điểm bản địa độc đáo và trải nghiệm trọn vẹn</Text>
-              </View>
-            </View>
-
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-              <Pressable
-                testID="btn-cancel-use-ai-pro"
-                onPress={() => {
-                  setShowConfirmAiProModal(false);
-                  setUseProForTrip(false);
-                  setSelectedAiProvider('gemini');
-                }}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Text style={{ fontSize: 13, fontWeight: '700', color: '#475569' }}>Giữ AI Tiêu Chuẩn</Text>
-              </Pressable>
-              <Pressable
-                testID="btn-confirm-use-ai-pro"
-                onPress={() => {
-                  setShowConfirmAiProModal(false);
-                  setUseProForTrip(true);
-                  setSelectedAiProvider('custom_openai');
-                }}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: BRAND_COLORS.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 }}
-              >
-                <Crown size={15} color="#FFFFFF" />
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>Dùng 1 Lượt Pro</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Modal Xác nhận sử dụng AI Pro cho Live Map */}
-      <Modal
-        visible={showConfirmLiveMapModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowConfirmLiveMapModal(false)}
-      >
-        <View
-          style={(Platform.OS === 'web' ? {
-            position: 'fixed' as any,
-            top: 0, left: 0, right: 0, bottom: 0,
-            width: '100vw' as any, height: '100vh' as any,
-            zIndex: 9999, justifyContent: 'center', alignItems: 'center',
-            backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)',
-            padding: 20,
-          } : {
-            flex: 1, backgroundColor: 'rgba(0,0,0,0.65)',
-            justifyContent: 'center', alignItems: 'center', padding: 20,
-          }) as any}
-        >
-          <View
-            testID="modal-confirm-live-map"
-            style={{
-              width: '100%',
-              maxWidth: 460,
-              backgroundColor: '#FFFFFF',
-              borderRadius: 24,
-              padding: 24,
-              gap: 16,
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 12 },
-              shadowOpacity: 0.25,
-              shadowRadius: 24,
-              elevation: 12,
-              borderWidth: 1,
-              borderColor: '#E2E8F0',
-            }}
-          >
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(15, 76, 92,0.12)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Crown size={22} color={BRAND_COLORS.primary} />
-                </View>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
-                    Xác nhận sử dụng AI Pro cho Live Map
-                  </Text>
-                  <Text style={{ fontSize: 11, color: '#6E7B70', fontWeight: '500' }}>
-                    Không gian Bản đồ Trực quan & Lập lịch tương tác
-                  </Text>
-                </View>
-              </View>
-              <Pressable
-                onPress={() => setShowConfirmLiveMapModal(false)}
-                style={{ padding: 6, borderRadius: 999, backgroundColor: '#F3ECDC' }}
-              >
-                <X size={16} color="#6E7B70" />
-              </Pressable>
-            </View>
-
-            <View style={{ backgroundColor: '#ECFDF5', padding: 14, borderRadius: 16, borderWidth: 1, borderColor: '#A7F3D0', gap: 6 }}>
-              <Text style={{ fontSize: 13, color: '#065F46', fontWeight: '600', lineHeight: 20 }}>
-                Bạn có muốn dùng 1 lượt AI Pro cho chuyến đi này để mở khóa Không gian Bản đồ Trực quan & Lập lịch tương tác (Live Map) không?
-              </Text>
-              <Text style={{ fontSize: 11, color: '#047857' }}>
-                ⚡ Lượt Pro khả dụng: {paymentStatus?.remainingTrips ?? 0} lượt
-              </Text>
-            </View>
-
-            <View style={{ gap: 6 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Check size={14} color="#059669" />
-                <Text style={{ fontSize: 12, color: '#334155' }}>Kéo thả địa điểm từ giỏ hàng vào từng ngày</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Check size={14} color="#059669" />
-                <Text style={{ fontSize: 12, color: '#334155' }}>Bản đồ số OpenStreetMap & tuyến đường xe chạy OSRM</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Check size={14} color="#059669" />
-                <Text style={{ fontSize: 12, color: '#334155' }}>Cân đối ngân sách chi tiêu chi tiết theo ma trận</Text>
-              </View>
-            </View>
-
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-              <Pressable
-                testID="btn-cancel-use-live-map"
-                onPress={() => setShowConfirmLiveMapModal(false)}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Text style={{ fontSize: 13, fontWeight: '700', color: '#475569' }}>Để sau</Text>
-              </Pressable>
-              <Pressable
-                testID="btn-confirm-use-live-map"
-                onPress={() => {
-                  setShowConfirmLiveMapModal(false);
-                  setUseProWorkspace(true);
-                  setUseProForTrip(true);
-                  setSelectedAiProvider('custom_openai');
-                  if (pregenPlaces.length === 0) {
-                    fetchPregenPlaces('custom_openai');
-                  }
-                }}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: BRAND_COLORS.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 }}
-              >
-                <Crown size={15} color="#FFFFFF" />
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>Mở Khóa Live Map</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       {/* Modal Mời bạn bè cùng chọn giỏ hàng qua Supabase Realtime */}
       <Modal
@@ -4566,52 +3301,7 @@ export default function TripWizard() {
       </Modal>
 
       {/* Modal Chọn Thành Phố trên Native Mobile */}
-      <Modal
-        visible={showCityPickerModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setShowCityPickerModal(false)}
-      >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '75%', paddingBottom: Math.max(insets.bottom, 20) }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#E5DFD3' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <MapPin size={18} color={BRAND_COLORS.primary} />
-                <Text style={{ fontSize: 16, fontWeight: '800', color: '#1B2420' }}>Chọn thành phố điểm đến</Text>
-              </View>
-              <Pressable onPress={() => setShowCityPickerModal(false)} style={{ padding: 6, borderRadius: 999, backgroundColor: '#F3ECDC' }}>
-                <X size={18} color="#6E7B70" />
-              </Pressable>
-            </View>
-            <ScrollView style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-              {VIETNAMESE_CITIES.map((city) => (
-                <Pressable
-                  key={city}
-                  onPress={() => {
-                    setDestinationCity(city);
-                    setShowCityPickerModal(false);
-                  }}
-                  style={({ pressed }) => [{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingVertical: 13,
-                    paddingHorizontal: 12,
-                    borderRadius: 12,
-                    backgroundColor: destinationCity === city ? 'rgba(15, 76, 92,0.08)' : (pressed ? '#FBF5EA' : 'transparent'),
-                    marginVertical: 2,
-                  }]}
-                >
-                  <Text style={{ fontSize: 14, fontWeight: destinationCity === city ? '800' : '500', color: destinationCity === city ? BRAND_COLORS.primary : '#1B2420' }}>
-                    📍 {city}
-                  </Text>
-                  {destinationCity === city && <Check size={16} color={BRAND_COLORS.primary} />}
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+
 
       {/* Floating group sync notification toast */}
       {groupToastMsg && (

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useContext, useMemo, useCallback } from 'react';
+import { formatPlacePrice, withoutLegacyGeneratedPrice } from '../../../components/map/PlacePopup';
 import {
   View, Text, ScrollView, Pressable, TextInput,
   Modal, ActivityIndicator, Platform, Linking, Share,
@@ -182,7 +183,6 @@ export default function TripDetail() {
   const [cachedTrip, setCachedTrip] = useState<TripDetailData | null>(null);
 
   // Disruption modal
-  const [disruptionOpen, setDisruptionOpen] = useState(false);
   const [disruptionType, setDisruptionType] = useState('weather_change');
   const [disruptionDesc, setDisruptionDesc] = useState('');
   const [disruptionDayId, setDisruptionDayId] = useState('');
@@ -261,8 +261,6 @@ export default function TripDetail() {
   const [detailLiveMapCategory, setDetailLiveMapCategory] = useState<string>('all');
   const [detailLiveMapSearch, setDetailLiveMapSearch] = useState<string>('');
   const [tempSelectedPlaces, setTempSelectedPlaces] = useState<any[]>([]);
-  const [extraStandbyPlaces, setExtraStandbyPlaces] = useState<StandbyPlaceItem[]>([]);
-  const hasRestoredStandbyRef = useRef(false);
 
   // App Toast state
   const [appToast, setAppToast] = useState<AppToastMessage | null>(null);
@@ -272,17 +270,11 @@ export default function TripDetail() {
   const [onlineMembers, setOnlineMembers] = useState<any[]>([]);
   const [shareTripModalVisible, setShareTripModalVisible] = useState(false);
   const [activityFeedVisible, setActivityFeedVisible] = useState(false);
-  // Hàm gửi broadcast lên topic trip:${id} (gán sau khi khởi tạo useRealtimeChannel bên dưới)
-  const tripSendRef = useRef<(event: string, payload: any) => Promise<void>>(async () => {});
   const refetchRef = useRef<(() => any) | null>(null);
   const userIdRef = useRef(user?.id);
   userIdRef.current = user?.id;
   const [workspaceKey, setWorkspaceKey] = useState(0);
-  const [patchedEvents, setPatchedEvents] = useState<CalendarEventItem[] | null>(null);
-  const [patchTimestamp, setPatchTimestamp] = useState<number>(0);
-  const [externalDelta, setExternalDelta] = useState<CalendarDeltaAction | null>(null);
   const [lockedItems, setLockedItems] = useState<Record<string, string>>({});
-  const patchCounterRef = useRef<number>(0);
 
   // Auto-expire locked items after 10s if drag_end wasn't delivered
   useEffect(() => {
@@ -293,28 +285,32 @@ export default function TripDetail() {
     return () => clearTimeout(timer);
   }, [lockedItems]);
 
-  const handleEventDelta = useCallback((delta: CalendarDeltaAction) => {
-    const currentUserId = userIdRef.current;
-    if (currentUserId) {
-      tripSendRef.current('calendar_delta', {
-        delta,
-        updated_by: currentUserId,
-        timestamp: Date.now(),
-      });
-    }
-  }, []);
+  const calendarWriteQueue = useRef(Promise.resolve());
+  const pendingCalendarWrites = useRef(0);
+  const [calendarSaving, setCalendarSaving] = useState(false);
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  const refreshCalendar = () => {
+    if (pendingCalendarWrites.current === 0) return refetchRef.current?.();
+  };
 
-  const handleEventsChange = useCallback((newEvents: CalendarEventItem[]) => {
-    // Broadcast toàn bộ events hiện tại cho members khác
-    const currentUserId = userIdRef.current;
-    if (currentUserId) {
-      tripSendRef.current('events_patch', {
-        events: newEvents,
-        updated_by: currentUserId,
-        timestamp: Date.now(),
-      });
-    }
-  }, []);
+  const handleEventDelta = useCallback((delta: CalendarDeltaAction | { type: 'add_standby'; standbyItem: StandbyPlaceItem }) => {
+    pendingCalendarWrites.current += 1;
+    setCalendarSaving(true);
+    calendarWriteQueue.current = calendarWriteQueue.current.then(async () => {
+      try {
+        await api.patch('/trips/' + id + '/calendar-item', delta);
+      } catch (err: any) {
+        setAppToast({ text: err.response?.data?.error || 'Thay đổi chưa được lưu. Hãy thử lại.', type: 'error' });
+      } finally {
+        pendingCalendarWrites.current -= 1;
+        if (pendingCalendarWrites.current === 0) {
+          setCalendarSaving(false);
+          await refetchRef.current?.();
+          if (pendingCalendarWrites.current === 0) setCalendarRevision(revision => revision + 1);
+        }
+      }
+    }).catch(error => console.warn('[Calendar] Refresh failed:', error.message));
+  }, [id]);
 
   // New features state
   const [showMapView, setShowMapView] = useState(true);
@@ -381,22 +377,10 @@ export default function TripDetail() {
     const pref = trip?.preferences || cachedTrip?.preferences;
     const offlinePool = pref?.pregen_places || pref?.candidate_pool;
     if (Array.isArray(offlinePool) && offlinePool.length > 0 && poolPlaces.length === 0) {
-      setPoolPlaces(offlinePool);
+      setPoolPlaces(offlinePool.map(withoutLegacyGeneratedPrice));
     }
   }, [trip?.preferences, cachedTrip?.preferences, poolPlaces.length]);
 
-  // Khôi phục giỏ chờ đã lưu từ preferences.standby_places
-  useEffect(() => {
-    if (hasRestoredStandbyRef.current) return;
-    const pref = trip?.preferences || cachedTrip?.preferences;
-    const savedStandby = pref?.standby_places;
-    if (Array.isArray(savedStandby) && savedStandby.length > 0 && extraStandbyPlaces.length === 0) {
-      hasRestoredStandbyRef.current = true;
-      setExtraStandbyPlaces(savedStandby);
-    } else if (trip?.preferences) {
-      hasRestoredStandbyRef.current = true;
-    }
-  }, [trip?.preferences, cachedTrip?.preferences, extraStandbyPlaces.length]);
 
   useEffect(() => {
     if ((aiReplaceOpen || showDetailLiveMapModal) && trip?.destination_city && poolPlaces.length === 0) {
@@ -484,33 +468,11 @@ export default function TripDetail() {
       });
     },
     onResync: () => {
-      refetchRef.current?.();
+      refreshCalendar();
       fetchCollaborators();
     },
     onBroadcast: {
-      // Nhận delta realtime từ member khác (không ghi đè toàn bộ)
-      calendar_delta: (payload: any) => {
-        if (payload?.updated_by !== userIdRef.current && payload?.delta) {
-          setExternalDelta({ ...payload.delta });
-        }
-      },
-      // Nhận patch realtime từ member khác (không refetch, không re-mount)
-      events_patch: (payload: any) => {
-        if (payload?.updated_by !== userIdRef.current && Array.isArray(payload?.events) && payload.events.length > 0) {
-          patchCounterRef.current += 1;
-          // Tạo array mới để đảm bảo React detect thay đổi reference
-          setPatchedEvents([...payload.events]);
-          setPatchTimestamp(patchCounterRef.current);
-          // Clear lock của user này nếu có
-          setLockedItems(prev => {
-            const next = { ...prev };
-            Object.keys(next).forEach(k => {
-              if (next[k] === payload.updated_by) delete next[k];
-            });
-            return next;
-          });
-        }
-      },
+      calendar_saved: refreshCalendar,
       // Nhận activity từ member khác
       user_action: (payload: any) => {
         // Cập nhật hoặc thêm member đó trong onlineMembers kèm display_name
@@ -608,7 +570,6 @@ export default function TripDetail() {
       },
     },
   });
-  tripSendRef.current = tripSend;
 
   const broadcastAction = useCallback(async (actionLabel: string, actionType: string, itemTitle?: string, itemId?: string) => {
     try {
@@ -693,7 +654,6 @@ export default function TripDetail() {
       setDisplayedItems(displayedList);
       setDisruptionType('other');
       setDisruptionDesc('AI điều chỉnh lịch trình qua Chatbot');
-      setDisruptionOpen(false);
       setPreviewOpen(true);
       setQuestionAnswers({});
     });
@@ -727,7 +687,6 @@ export default function TripDetail() {
         }
       });
       setSelectedItems(allNew);
-      setDisruptionOpen(false);
       setPreviewOpen(true);
       setQuestionAnswers({});
     },
@@ -928,8 +887,7 @@ export default function TripDetail() {
           }
         }
 
-        let costVal = Number(it.estimated_cost) || 0;
-        if (costVal > 0 && costVal < 10000) costVal *= 1000;
+        const costVal = it.estimated_cost == null ? null : Number(it.estimated_cost);
 
         evs.push({
           id: it.id,
@@ -941,7 +899,7 @@ export default function TripDetail() {
           lng: it.location_lng,
           cost: costVal,
           dayNumber: day.day_number,
-          startHour: Math.max(6, Math.min(23, startH)),
+          startHour: Math.max(0, Math.min(23, startH)),
           startMinute: startM,
           durationMinutes: dur,
           notes: it.description || '',
@@ -959,25 +917,21 @@ export default function TripDetail() {
     });
 
     return evs;
-  }, [trip]);
+  }, [trip, calendarRevision]);
 
   // Danh sách địa điểm gợi ý sẵn sàng cho khay chờ nếu người dùng muốn thêm/thay thế
   const standbySuggestions = useMemo(() => {
     // 1. Chỉ chuyến đi Pro mới có giỏ hàng chờ xếp lịch
     if (!canUseProFeatures) return [];
 
-    const candidatePool = (trip?.preferences?.candidate_pool as any[]) || [];
+    const candidatePool = ((trip?.preferences?.candidate_pool as any[]) || []).map(place => place.id ? withoutLegacyGeneratedPrice(place) : place);
     const existingTitles = new Set(calendarEvents.map((e) => (e.title || '').toLowerCase().trim()));
-    const extraIds = new Set(extraStandbyPlaces.map((s) => s.id));
-    const extraTitles = new Set(extraStandbyPlaces.map((s) => (s.name || '').toLowerCase().trim()));
 
     let baseList: StandbyPlaceItem[] = [];
     if (Array.isArray(candidatePool) && candidatePool.length > 0) {
       baseList = candidatePool
         .filter((p) =>
-          !existingTitles.has((p.name || '').toLowerCase().trim()) &&
-          !extraIds.has(p.id) &&
-          !extraTitles.has((p.name || '').toLowerCase().trim())
+          !existingTitles.has((p.name || '').toLowerCase().trim())
         )
         .map((p) => ({
           id: p.id || String(Math.random()),
@@ -986,7 +940,7 @@ export default function TripDetail() {
           address: p.address || '',
           lat: p.lat,
           lng: p.lng,
-          cost: p.estimated_cost || 50000,
+          cost: p.estimated_cost ?? null,
           suggestedDuration: p.durationMinutes || p.duration_minutes || 90,
           partner_id: p.partner_id || (p.i18n as any)?.partner_id,
           is_partner: Boolean(p.partner_id || p.is_partner || (p.i18n as any)?.is_partner),
@@ -1000,41 +954,13 @@ export default function TripDetail() {
         }));
     }
 
-    return [...extraStandbyPlaces, ...baseList];
-  }, [canUseProFeatures, trip, calendarEvents, extraStandbyPlaces]);
-
-  const handleSaveCalendarWorkspace = async (newEvents: CalendarEventItem[]) => {
-    if (!canEdit || !canUseProFeatures) {
-      if (!canUseProFeatures && isOwner) {
-        handleUpgradeTripToPro();
-      }
-      return;
+    const persisted = trip?.preferences?.standby_places;
+    const standbyById = new globalThis.Map<string, StandbyPlaceItem>();
+    for (const place of [...baseList, ...(Array.isArray(persisted) ? persisted : [])]) {
+      if (!existingTitles.has(place.name?.toLowerCase().trim())) standbyById.set(place.id, place);
     }
-    try {
-      await api.put(`/trips/${id}/sync-calendar`, { events: newEvents });
-      if (canEdit && id) {
-        const currentPrefs = trip?.preferences || {};
-        await api.put(`/trips/${id}`, {
-          preferences: {
-            ...currentPrefs,
-            standby_places: extraStandbyPlaces,
-          },
-        }).catch((e) => console.warn('Could not persist standby_places:', e));
-      }
-      await refetch();
-      setAppToast({ text: '✓ Đã lưu lịch trình và đồng bộ thời gian thành công!', type: 'success' });
-      broadcastAction('đã lưu lịch trình', 'save_schedule', trip?.title);
-
-      // Notify các thành viên khác để refetch lịch trình
-      notifyScheduleUpdated();
-    } catch (err: any) {
-      console.error('Failed to sync calendar:', err);
-      setAppToast({
-        text: 'Lỗi lưu lịch trình: ' + (err.response?.data?.error || err.message || 'Lỗi server'),
-        type: 'error',
-      });
-    }
-  };
+    return [...standbyById.values()];
+  }, [canUseProFeatures, trip, calendarEvents, calendarRevision]);
 
   // ── Loading / Error states ────────────────────────────────────────────────
   if (isLoading) {
@@ -1099,7 +1025,7 @@ export default function TripDetail() {
     }
     const totalCredits = (statusData?.pro_credits || 0) + (statusData?.monthly_credits || 0);
     const remainingTrips = statusData?.remainingTrips ?? totalCredits;
-    const hasCredits = remainingTrips > 0 || (Boolean(statusData?.isPremium) && remainingTrips > 0);
+    const hasCredits = remainingTrips > 0 || Boolean(statusData?.annualUntil);
 
     if (!hasCredits) {
       setAppToast({ text: 'Bạn cần mua gói Pro để nâng cấp chuyến đi này', type: 'info' });
@@ -1110,7 +1036,7 @@ export default function TripDetail() {
     setConfirmModal({
       visible: true,
       title: 'Nâng cấp lên AI Pro ✨',
-      message: `Nâng cấp chuyến này lên AI Pro sẽ trừ 1 lượt Pro trong tài khoản của bạn (Hiện còn ${remainingTrips} lượt). Bạn có muốn tiếp tục?`,
+      message: statusData?.annualUntil ? 'Nâng cấp chuyến này bằng gói Pro Gia Đình?' : `Nâng cấp chuyến này lên AI Pro sẽ trừ 1 lượt Pro trong tài khoản của bạn (hiện còn ${remainingTrips} lượt).`,
       onConfirm: async () => {
         try {
           const upgrade = await api.post(`/trips/${id}/upgrade-pro`);
@@ -1302,15 +1228,6 @@ export default function TripDetail() {
     }
   };
 
-  // ── Disruption type options ───────────────────────────────────────────────
-  const DISRUPTION_TYPES = [
-    { value: 'weather_change', label: 'Thay đổi thời tiết' },
-    { value: 'budget_shortage', label: 'Hụt ngân sách' },
-    { value: 'health_issue', label: 'Vấn đề sức khỏe' },
-    { value: 'delay', label: 'Trễ chuyến / Tắc nghẽn' },
-    { value: 'other', label: 'Sự cố khác' },
-  ];
-  const dayOptions = sortedDays.map(d => ({ value: d.id, label: `Ngày 0${d.day_number} (${formatDate(d.date)})` }));
   const STATUS_OPTIONS = [
     { value: 'planned', label: 'Đang lên lịch' }, { value: 'confirmed', label: 'Đã xác nhận' },
     { value: 'skipped', label: 'Bỏ qua' }, { value: 'replaced', label: 'Đã thay thế' },
@@ -1376,7 +1293,7 @@ export default function TripDetail() {
                   } else if (isProUser) {
                     chipText = '👑 Pro';
                   } else {
-                    chipText = '✨ Free';
+                    chipText = 'Lịch trình cũ';
                   }
                 }
 
@@ -1631,17 +1548,6 @@ export default function TripDetail() {
                 )}
                 {!isAdmin && (
                   <>
-                    <Pressable
-                      onPress={() => setDisruptionOpen(true)}
-                      className="flex-row items-center gap-1.5 px-3.5 py-2.5 rounded-xl"
-                      style={{
-                        backgroundColor: '#0c77b0',
-                        cursor: 'pointer' as any,
-                      }}
-                    >
-                      <AlertTriangle size={15} color="white" />
-                      <Text className="text-xs md:text-sm font-bold text-white">Báo sự cố</Text>
-                    </Pressable>
                     {isCollaborator && !isOwner && (
                       <Pressable
                         onPress={() => setConfirmModal({
@@ -1754,13 +1660,11 @@ export default function TripDetail() {
                       • Ngày {d.day_number}: {(d.weather_summary as any)?.note}
                     </Text>
                   ))}
-                  <Text style={{ color: '#92400E', fontSize: 11, marginTop: 4, fontStyle: 'italic' }}>
-                    💡 Nếu thời tiết thay đổi, bấm "Báo sự cố" để AI tự điều chỉnh lịch trình.
-                  </Text>
                 </View>
               </View>
             )}
 
+            {calendarSaving && <Text accessibilityLiveRegion="polite" className="text-xs text-brand-textSoft">Đang lưu thay đổi lịch trình…</Text>}
             <GoogleCalendarWorkspace
               key={workspaceKey}
               cityName={trip.destination_city}
@@ -1770,14 +1674,8 @@ export default function TripDetail() {
               daysCount={sortedDays.length}
               initialEvents={calendarEvents}
               standbyPlaces={standbySuggestions}
-              onEventsChange={handleEventsChange}
-              onStandbyChange={(newStandby) => setExtraStandbyPlaces(newStandby)}
-              externalPatch={patchedEvents || undefined}
-              patchTimestamp={patchTimestamp}
-              externalDelta={externalDelta}
               onEventDelta={handleEventDelta}
               lockedItems={lockedItems}
-              onSave={handleSaveCalendarWorkspace}
               readOnly={!canEdit}
               isDetailPage={true}
               isUserPro={canUseProFeatures}
@@ -1862,59 +1760,6 @@ export default function TripDetail() {
         onClose={() => setShowPremiumModal(false)}
         onActivated={() => refetchStatus()}
       />
-
-      {/* ── DISRUPTION MODAL ───────────────────────────────────────────────── */}
-      <ModalShell visible={disruptionOpen} onClose={() => setDisruptionOpen(false)}>
-        <ScrollView className="bg-brand-bg rounded-3xl border border-brand-line/50" style={{ maxHeight: 600 }}>
-          <View className="p-8 gap-6">
-            <View className="flex-row justify-between items-center border-b border-brand-line/35 pb-4">
-              <View className="flex-row items-center gap-2">
-                <AlertTriangle size={20} color={BRAND_COLORS.danger} />
-                <Text className="font-display font-extrabold text-lg text-brand-text">Báo sự cố chuyến đi</Text>
-              </View>
-              <Pressable onPress={() => setDisruptionOpen(false)} className="p-1 rounded bg-brand-line/10">
-                <X size={16} color={BRAND_COLORS.textSoft} />
-              </Pressable>
-            </View>
-
-            <View className="gap-4">
-              <View className="gap-1.5">
-                <Text className="text-sm font-bold text-brand-textSoft">Loại sự cố</Text>
-                <SelectPicker options={DISRUPTION_TYPES} value={disruptionType} onChange={setDisruptionType} />
-              </View>
-              <View className="gap-1.5">
-                <Text className="text-sm font-bold text-brand-textSoft">Điều chỉnh lịch trình từ ngày</Text>
-                <SelectPicker options={dayOptions} value={disruptionDayId} onChange={setDisruptionDayId} />
-              </View>
-              <View className="gap-1.5">
-                <Text className="text-sm font-bold text-brand-textSoft">Mô tả chi tiết sự cố</Text>
-                <TextInput
-                  value={disruptionDesc} onChangeText={setDisruptionDesc} multiline numberOfLines={3}
-                  placeholder="Ví dụ: Trời mưa bão to từ chiều hôm nay không đi biển được..."
-                  className="w-full px-4 py-3 rounded-xl border border-brand-line text-sm bg-brand-bg text-brand-text"
-                  placeholderTextColor={BRAND_COLORS.textMuted}
-                  style={{ minHeight: 80, textAlignVertical: 'top' }}
-                />
-              </View>
-            </View>
-
-            <View className="flex-row justify-end gap-3 pt-4 border-t border-brand-line/35">
-              <Pressable onPress={() => setDisruptionOpen(false)} className="px-4 py-2.5 rounded-lg border border-brand-line">
-                <Text className="text-xs font-bold text-brand-textSoft">Hủy bỏ</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => { if (!disruptionDesc) return; previewMutation.mutate({ disruption_type: disruptionType, description: disruptionDesc, day_id: disruptionDayId || null }); }}
-                disabled={previewMutation.isPending}
-                className="flex-row items-center gap-1.5 px-5 py-3 rounded-xl bg-brand-danger"
-                style={previewMutation.isPending ? { opacity: 0.5 } : undefined}
-              >
-                {previewMutation.isPending ? <ActivityIndicator size="small" color="white" /> : <Sparkles size={16} color="white" />}
-                <Text className="text-white text-xs font-bold">{previewMutation.isPending ? 'AI đang phân tích...' : 'Yêu cầu AI điều chỉnh'}</Text>
-              </Pressable>
-            </View>
-          </View>
-        </ScrollView>
-      </ModalShell>
 
       {/* ── AI PREVIEW MODAL ───────────────────────────────────────────────── */}
       {proposedItinerary && (
@@ -2067,7 +1912,7 @@ export default function TripDetail() {
                   {isAddingNewItem ? <Plus size={20} color={BRAND_COLORS.primary} /> : <PenLine size={20} color={BRAND_COLORS.primary} />}
                   <View>
                     <Text className="font-display font-extrabold text-lg text-brand-text">
-                      {isAddingNewItem ? 'Thêm địa điểm vào Giỏ chờ' : 'Chỉnh sửa hoạt động'}
+                      {isAddingNewItem ? 'Thêm địa điểm từ link Google Maps' : 'Chỉnh sửa hoạt động'}
                     </Text>
                     {isAddingNewItem && (
                       <Text className="text-xs text-brand-textSoft">
@@ -2161,12 +2006,12 @@ export default function TripDetail() {
                         name: editTitle.trim(),
                         category: editItemType || 'attraction',
                         address: editDesc.trim() || (trip?.destination_city ? trip.destination_city : ''),
-                        cost: editCost.trim() === '' ? 50000 : Number(editCost),
+                        cost: editCost.trim() === '' ? null : Number(editCost),
                         suggestedDuration: (editItemType === 'dining' || editItemType === 'cafe') ? 60 : 90,
                         lat: editCoords?.lat ?? center.lat,
                         lng: editCoords?.lng ?? center.lng,
                       };
-                      setExtraStandbyPlaces(prev => [newStandbyItem, ...prev]);
+                      handleEventDelta({ type: 'add_standby', standbyItem: newStandbyItem });
                       setEditOpen(false);
                       setAppToast({
                         text: `✓ Đã thêm "${editTitle.trim()}" vào Giỏ chờ! Bạn có thể kéo thả lên lịch trình ngày bất kỳ.`,
@@ -2302,7 +2147,7 @@ export default function TripDetail() {
                                 description: address,
                                 start_time: aiReplaceItem.start_time,
                                 end_time: aiReplaceItem.end_time,
-                                estimated_cost: 50000,
+                                estimated_cost: null,
                                 item_type: aiReplaceItem.item_type || 'dining',
                                 location_lat: lat,
                                 location_lng: lng,
@@ -2371,7 +2216,7 @@ export default function TripDetail() {
                             <Pressable
                               key={place.id}
                               onPress={() => {
-                                const cost = place.estimated_cost ?? (place.price_level ? place.price_level * 50000 : 0);
+                                const cost = place.estimated_cost ?? null;
                                 let mappedType: 'accommodation' | 'transport' | 'dining' | 'attraction' | 'rental' | 'experience' = 'attraction';
                                 if (place.category === 'dining' || place.category === 'cafe') mappedType = 'dining';
                                 else if (place.category === 'hotel' || place.category === 'accommodation') mappedType = 'accommodation';
@@ -2510,7 +2355,7 @@ export default function TripDetail() {
                 </View>
                 <View>
                   <Text className="font-display font-extrabold text-base text-brand-text">
-                    🗺️ Mở Live Map nhặt địa điểm ({trip?.destination_city || 'Điểm đến'})
+                    Thêm địa điểm từ ViVu Map ({trip?.destination_city || 'Điểm đến'})
                   </Text>
                   <Text className="text-xs text-brand-textSoft">
                     Chọn địa điểm thực tế thêm tiếp vào giỏ chờ (giữ nguyên lịch cũ)
@@ -2633,7 +2478,7 @@ export default function TripDetail() {
                           </View>
                           <Text numberOfLines={1} className="text-[11px] text-brand-textSoft">{place.address || trip?.destination_city || ''}</Text>
                           <Text className="text-[10px] font-bold text-brand-primary">
-                            💰 {new Intl.NumberFormat('vi-VN').format(place.estimated_cost || 50000)} đ
+                            💰 {formatPlacePrice(place)}
                           </Text>
                         </View>
 
@@ -2699,12 +2544,13 @@ export default function TripDetail() {
                         name: p.name,
                         category: p.category || 'attraction',
                         address: p.address || trip?.destination_city || '',
-                        cost: p.estimated_cost || 50000,
+                        cost: p.estimated_cost ?? null,
+                        original_price: p.original_price ?? p.i18n?.original_price,
                         suggestedDuration: p.category === 'dining' || p.category === 'cafe' ? 60 : 90,
                         lat: p.lat ?? center.lat,
                         lng: p.lng ?? center.lng,
                       }));
-                      setExtraStandbyPlaces(prev => [...newStandbyItems, ...prev]);
+                      newStandbyItems.forEach(standbyItem => handleEventDelta({ type: 'add_standby', standbyItem }));
                       setAppToast({
                         text: `✓ Đã bổ sung ${tempSelectedPlaces.length} địa điểm mới vào Giỏ chờ! Bạn có thể kéo thả lên lịch trình ngay.`,
                         type: 'cart',

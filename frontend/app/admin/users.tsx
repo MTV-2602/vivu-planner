@@ -1,8 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { View, Text, ScrollView, Platform } from 'react-native';
 import {
   Users,
-  UserCheck,
   Crown,
   Ban,
   Unlock,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react-native';
 import { BRAND_COLORS, UserRole } from '../../constants';
 import { useAuth } from '../../hooks/useAuth';
+import AdminActivityTrend from '../../components/admin/AdminActivityTrend';
 import {
   PageHeader,
   Card,
@@ -35,7 +35,6 @@ import {
   Pagination,
   useAdminToast,
   formatVND,
-  formatDate,
 } from '../../components/admin/ui';
 import {
   useAdminUsers,
@@ -49,6 +48,44 @@ import {
 import { clearCache } from '../../lib/cache';
 import { cancelTripReminder } from '../../lib/notifications';
 
+const registrationDateFormatter = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
+});
+
+function formatRegistrationDate(value: string) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? registrationDateFormatter.format(date) : '—';
+}
+
+function isDateFieldValid(value: string) {
+  if (!value) return true;
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function RegistrationDateInput({ label, value, onChange }: {
+  label: string; value: string; onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={label}>
+      {Platform.OS === 'web' ? (
+        <input
+          type="date"
+          aria-label={label}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          style={{ boxSizing: 'border-box', width: '100%', background: '#fff', color: BRAND_COLORS.text,
+            border: `1px solid ${BRAND_COLORS.line}`, borderRadius: 10, padding: '7px 10px', font: 'inherit', fontSize: 13 }}
+        />
+      ) : (
+        <Input accessibilityLabel={label} placeholder="YYYY-MM-DD" value={value} onChangeText={onChange} maxLength={10} />
+      )}
+    </Field>
+  );
+}
+
 export default function AdminUsersPage() {
   const { user: currentUser } = useAuth();
   const { showToast } = useAdminToast();
@@ -56,13 +93,18 @@ export default function AdminUsersPage() {
   // Filters & Pagination
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('all');
+  const [dateDraft, setDateDraft] = useState({ from: '', to: '' });
+  const [registrationDates, setRegistrationDates] = useState(dateDraft);
+  const [dateError, setDateError] = useState('');
   const [page, setPage] = useState(1);
   const limit = 20;
 
   // Query users
-  const { data, isLoading, isFetching, refetch } = useAdminUsers({
+  const { data, isLoading, isFetching, isError, refetch } = useAdminUsers({
     search: searchTerm,
     filter: filterType,
+    createdFrom: registrationDates.from,
+    createdTo: registrationDates.to,
     page,
     limit,
   });
@@ -71,6 +113,21 @@ export default function AdminUsersPage() {
   const summary = data?.summary;
   const totalPages = data?.totalPages || 1;
   const totalItems = data?.total || 0;
+
+  const applyRegistrationDates = () => {
+    const { from, to } = dateDraft;
+    if (!isDateFieldValid(from) || !isDateFieldValid(to)) {
+      setDateError('Nhập ngày hợp lệ theo định dạng YYYY-MM-DD.');
+      return;
+    }
+    if (from && to && from > to) {
+      setDateError('Từ ngày phải trước hoặc trùng Đến ngày.');
+      return;
+    }
+    setDateError('');
+    setRegistrationDates(dateDraft);
+    setPage(1);
+  };
 
   // Mutations
   const updateUserCredits = useUpdateUserCredits();
@@ -81,8 +138,7 @@ export default function AdminUsersPage() {
 
   // Credit Modal state
   const [creditUser, setCreditUser] = useState<AdminUserItem | null>(null);
-  const [creditWallet, setCreditWallet] = useState<'free' | 'permanent' | 'monthly'>('free');
-  const [freeCreditsInput, setFreeCreditsInput] = useState('0');
+  const [creditWallet, setCreditWallet] = useState<'permanent' | 'monthly'>('permanent');
   const [creditMode, setCreditMode] = useState<'set' | 'adjust' | 'revoke'>('set');
   const [proCreditsInput, setProCreditsInput] = useState('0');
   const [monthlyCreditsInput, setMonthlyCreditsInput] = useState('0');
@@ -92,40 +148,38 @@ export default function AdminUsersPage() {
   const openCreditModal = (user: AdminUserItem) => {
     setCreditUser(user);
     setCreditMode('set');
-    setCreditWallet('free');
-    setFreeCreditsInput(String(user.freeRemaining ?? Math.max(0, user.freeTotal - user.freeUsed)));
+    setCreditWallet('permanent');
     setProCreditsInput(String(user.proCredits ?? 0));
     setMonthlyCreditsInput(String(user.rawMonthlyCredits ?? user.monthlyCredits ?? 0));
     setMonthlyDaysInput(String(user.monthlyRemainingDays > 0 ? user.monthlyRemainingDays : 30));
     setCreditNote('');
   };
 
-  const resetCreditInputs = (wallet: 'free' | 'permanent' | 'monthly', mode: 'set' | 'adjust' | 'revoke') => {
+  const resetCreditInputs = (wallet: 'permanent' | 'monthly', mode: 'set' | 'adjust' | 'revoke') => {
     setCreditWallet(wallet); setCreditMode(mode);
-    setFreeCreditsInput(mode === 'set' ? String(creditUser?.freeRemaining ?? Math.max(0, (creditUser?.freeTotal || 0) - (creditUser?.freeUsed || 0))) : '0');
     setProCreditsInput(mode === 'set' ? String(creditUser?.proCredits || 0) : '0');
     setMonthlyCreditsInput(mode === 'set' ? String(creditUser?.rawMonthlyCredits ?? creditUser?.monthlyCredits ?? 0) : '0');
     setMonthlyDaysInput(mode === 'set' ? String(creditUser?.monthlyRemainingDays || 30) : '0');
   };
   const creditPreview = useMemo(() => {
     if (!creditUser) return null;
-    const current = creditWallet === 'free' ? creditUser.freeRemaining ?? Math.max(0, creditUser.freeTotal - creditUser.freeUsed) : creditWallet === 'permanent' ? creditUser.proCredits : creditUser.monthlyCredits;
+    const current = creditWallet === 'permanent' ? creditUser.proCredits : creditUser.monthlyCredits;
     if (creditMode === 'revoke') return { current, next: 0 };
-    const text = creditWallet === 'free' ? freeCreditsInput : creditWallet === 'permanent' ? proCreditsInput : monthlyCreditsInput;
+    const text = creditWallet === 'permanent' ? proCreditsInput : monthlyCreditsInput;
     if (!/^-?\d+$/.test(text)) return null;
     const value = Number(text);
     const next = creditMode === 'adjust' ? current + value : value;
     if (!Number.isSafeInteger(next) || next < 0) return null;
     return { current, next };
-  }, [creditUser, creditWallet, creditMode, freeCreditsInput, proCreditsInput, monthlyCreditsInput]);
+  }, [creditUser, creditWallet, creditMode, proCreditsInput, monthlyCreditsInput]);
   const handleSaveCredits = async () => {
     if (!creditUser || updateUserCredits.isPending) return;
     if (!creditPreview) return showToast('Nhập số nguyên hợp lệ; số lượt sau điều chỉnh không được âm.', 'error');
     const payload: any = { mode: creditMode, targetWallet: creditWallet, note: creditNote.trim() || undefined };
     if (creditMode !== 'revoke') {
-      const text = creditWallet === 'free' ? freeCreditsInput : creditWallet === 'permanent' ? proCreditsInput : monthlyCreditsInput;
+      const text = creditWallet === 'permanent' ? proCreditsInput : monthlyCreditsInput;
       if (creditMode === 'set' && Number(text) < 0) return showToast('Số lượt đặt lại không được âm.', 'error');
-      payload[creditWallet === 'free' ? (creditMode === 'set' ? 'freeRemaining' : 'freeDelta') : creditWallet === 'permanent' ? (creditMode === 'set' ? 'proCredits' : 'proDelta') : (creditMode === 'set' ? 'monthlyCredits' : 'monthlyDelta')] = Number(text);
+      payload[creditWallet === 'permanent' ? (creditMode === 'set' ? 'proCredits' : 'proDelta') : (creditMode === 'set' ? 'monthlyCredits' : 'monthlyDelta')] = Number(text);
       if (creditWallet === 'monthly') {
         if (!/^-?\d+$/.test(monthlyDaysInput) || !Number.isSafeInteger(Number(monthlyDaysInput)) || (creditMode === 'set' && Number(monthlyDaysInput) < 0)) return showToast('Nhập số ngày nguyên hợp lệ.', 'error');
         if (creditMode === 'set' && Number(text) > 0 && Number(monthlyDaysInput) <= 0) return showToast('Lượt Pro có hạn phải có số ngày hiệu lực lớn hơn 0.', 'error');
@@ -142,7 +196,6 @@ export default function AdminUsersPage() {
   const [editUser, setEditUser] = useState<AdminUserItem | null>(null);
   const [editFullName, setEditFullName] = useState('');
   const [editPhone, setEditPhone] = useState('');
-  const [editQuotaTotal, setEditQuotaTotal] = useState('3');
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editRole, setEditRole] = useState<'user' | 'admin'>('user');
 
@@ -150,23 +203,18 @@ export default function AdminUsersPage() {
     setEditUser(user);
     setEditFullName(user.fullName || '');
     setEditPhone(user.phone || '');
-    setEditQuotaTotal(String(user.freeTotal ?? 3));
     setEditNewPassword('');
     setEditRole(user.role === 'admin' ? 'admin' : 'user');
   };
 
   const handleSaveProfile = async () => {
     if (!editUser) return;
-    if (!/^\d+$/.test(editQuotaTotal) || !Number.isSafeInteger(Number(editQuotaTotal)) || Number(editQuotaTotal) < editUser.freeUsed) {
-      return showToast('Tổng lượt Free phải là số nguyên và không nhỏ hơn số lượt đã dùng. Để cộng lượt còn lại, dùng Quản lý 3 ví lượt.', 'error');
-    }
     try {
       await updateUserProfile.mutateAsync({
         userId: editUser.id,
         payload: {
           fullName: editFullName.trim(),
           phone: editPhone.trim() || undefined,
-          quotaTotal: Number(editQuotaTotal),
           newPassword: editNewPassword.trim() ? editNewPassword.trim() : undefined,
         },
       });
@@ -276,14 +324,14 @@ export default function AdminUsersPage() {
       title: 'Gói & Ví lượt',
       width: 260,
       render: (u: AdminUserItem) => {
-        const hasPro = u.remainingTrips > 0;
+        const hasPro = u.remainingTrips > 0 || Boolean(u.annualUntil);
         return (
           <View className="gap-1">
             <View className="flex-row items-center gap-1.5">
               <Badge
                 size="sm"
                 tone={hasPro ? 'brand' : 'neutral'}
-                label={hasPro ? `PRO (${u.remainingTrips} lượt)` : 'FREE'}
+                label={u.annualUntil ? 'Pro Gia Đình' : hasPro ? `PRO (${u.remainingTrips} lượt)` : 'Hết lượt Pro'}
               />
             </View>
             <Text className="text-[11px] text-brand-text font-medium">
@@ -296,9 +344,6 @@ export default function AdminUsersPage() {
               ) : (
                 <Text className="text-brand-textMuted">({u.monthlyUntil ? `Hết hạn ${new Date(u.monthlyUntil).toLocaleDateString('vi-VN')}` : 'Chưa có thời hạn'})</Text>
               )}
-            </Text>
-            <Text className="text-[10px] text-brand-textMuted">
-              • Free: còn {u.freeRemaining ?? Math.max(0, u.freeTotal - u.freeUsed)} lượt • đã dùng {u.freeUsed} / {u.freeTotal}
             </Text>
           </View>
         );
@@ -320,7 +365,7 @@ export default function AdminUsersPage() {
             {u.tripsCount} chuyến đi
           </Text>
           <Text className="text-[10px] text-brand-textMuted">
-            Đăng ký: {formatDate(u.createdAt)}
+            Đăng ký: {formatRegistrationDate(u.createdAt)}
           </Text>
         </View>
       ),
@@ -441,15 +486,6 @@ export default function AdminUsersPage() {
         </View>
         <View className="min-w-[200px] flex-1">
           <StatCard
-            label="Người dùng Free"
-            value={summary?.free ?? 0}
-            icon={<UserCheck size={18} color="#2563EB" />}
-            iconBg="rgba(37, 99, 235, 0.1)"
-            loading={isLoading}
-          />
-        </View>
-        <View className="min-w-[200px] flex-1">
-          <StatCard
             label="Tài khoản bị khóa"
             value={summary?.banned ?? 0}
             icon={<Ban size={18} color="#DC2626" />}
@@ -458,6 +494,8 @@ export default function AdminUsersPage() {
           />
         </View>
       </View>
+
+      <AdminActivityTrend metric="newUsers" />
 
       {/* 3. Main Card with Search, Filters, DataTable & Pagination */}
       <Card padding="none">
@@ -476,11 +514,37 @@ export default function AdminUsersPage() {
             </View>
           </View>
 
+          <View className="gap-2">
+            <Text className="text-xs font-bold text-brand-text">Ngày đăng ký</Text>
+            <View className="flex-row flex-wrap items-end gap-2">
+              <View className="w-36">
+                <RegistrationDateInput label="Từ ngày" value={dateDraft.from} onChange={(from) => {
+                  setDateDraft((draft) => ({ ...draft, from }));
+                  setDateError('');
+                }} />
+              </View>
+              <View className="w-36">
+                <RegistrationDateInput label="Đến ngày" value={dateDraft.to} onChange={(to) => {
+                  setDateDraft((draft) => ({ ...draft, to }));
+                  setDateError('');
+                }} />
+              </View>
+              <Button label="Áp dụng" size="sm" onPress={applyRegistrationDates} />
+              <Button label="Xóa lọc" size="sm" variant="outline" onPress={() => {
+                const cleared = { from: '', to: '' };
+                setDateDraft(cleared);
+                setRegistrationDates(cleared);
+                setDateError('');
+                setPage(1);
+              }} />
+            </View>
+            {dateError ? <Text accessibilityRole="alert" className="text-xs text-red-600">{dateError}</Text> : null}
+          </View>
+
           <FilterChips
             options={[
               { value: 'all', label: 'Tất cả', count: summary?.total },
               { value: 'pro', label: 'Người dùng Pro', count: summary?.pro },
-              { value: 'free', label: 'Người dùng Free', count: summary?.free },
               { value: 'admin', label: 'Quản trị viên', count: summary?.admins },
               { value: 'banned', label: 'Đang bị khóa', count: summary?.banned },
             ]}
@@ -498,8 +562,8 @@ export default function AdminUsersPage() {
           data={users}
           keyExtractor={(u) => u.id}
           loading={isLoading}
-          emptyTitle="Không có người dùng nào"
-          emptyMessage="Không tìm thấy người dùng phù hợp với từ khóa hoặc bộ lọc đã chọn."
+          emptyTitle={isError ? 'Không tải được người dùng' : 'Không có người dùng nào'}
+          emptyMessage={isError ? 'Bấm nút làm mới để thử lại.' : 'Không tìm thấy người dùng phù hợp với từ khóa hoặc bộ lọc đã chọn.'}
           minWidth={1080}
         />
 
@@ -545,12 +609,11 @@ export default function AdminUsersPage() {
       >
         <View className="gap-4">
           <View className="p-3 rounded-xl bg-slate-50 border border-brand-line gap-1">
-            <Text className="text-xs font-bold">Free: còn {creditUser?.freeRemaining ?? Math.max(0, (creditUser?.freeTotal || 0) - (creditUser?.freeUsed || 0))} • đã dùng {creditUser?.freeUsed || 0} / tổng {creditUser?.freeTotal || 0}</Text>
             <Text className="text-xs">Pro không thời hạn: {creditUser?.proCredits || 0} lượt</Text>
             <Text className="text-xs">Pro có hạn: {creditUser?.monthlyCredits || 0} lượt khả dụng • {creditUser?.monthlyUntil ? `hạn ${new Date(creditUser.monthlyUntil).toLocaleDateString('vi-VN')}${creditUser.monthlyRemainingDays <= 0 ? ' (đã hết hạn)' : ''}` : 'chưa có thời hạn'}</Text>
           </View>
           <Field label="Ví cần điều chỉnh">
-            <Select value={creditWallet} disabled={updateUserCredits.isPending} options={[{value:'free',label:'Free — AI Tiêu chuẩn'},{value:'permanent',label:'Pro không thời hạn'},{value:'monthly',label:'Pro có hạn'}]} onChange={value=>resetCreditInputs(value as any, creditMode)} />
+            <Select value={creditWallet} disabled={updateUserCredits.isPending} options={[{value:'permanent',label:'Pro không thời hạn'},{value:'monthly',label:'Pro có hạn'}]} onChange={value=>resetCreditInputs(value as any, creditMode)} />
           </Field>
           <Field label="Chế độ cập nhật">
             <FilterChips
@@ -565,11 +628,11 @@ export default function AdminUsersPage() {
           </Field>
 
           {creditMode === 'revoke' ? (
-            <View className="p-3 rounded-xl bg-red-50 border border-red-200"><Text className="text-xs text-red-800">Thu hồi toàn bộ lượt của ví đã chọn. Hai ví khác và lịch sử Free đã dùng được giữ nguyên.</Text></View>
+            <View className="p-3 rounded-xl bg-red-50 border border-red-200"><Text className="text-xs text-red-800">Thu hồi toàn bộ lượt của ví đã chọn. </Text></View>
           ) : (
             <>
-              <Field label={creditMode === 'set' ? 'Số lượt còn lại của ví đã chọn' : 'Cộng / trừ lượt (+ / -)'} hint={creditWallet === 'free' ? 'Chỉ thay đổi lượt Free còn lại; giữ nguyên số lượt đã dùng.' : creditWallet === 'permanent' ? 'Lượt Pro này không có ngày hết hạn.' : 'Lượt Pro chỉ khả dụng trước ngày hết hạn.'}>
-                <Input testID="admin-wallet-amount" value={creditWallet === 'free' ? freeCreditsInput : creditWallet === 'permanent' ? proCreditsInput : monthlyCreditsInput} onChangeText={value=>{if(updateUserCredits.isPending)return; if(creditWallet==='free')setFreeCreditsInput(value);else if(creditWallet==='permanent')setProCreditsInput(value);else setMonthlyCreditsInput(value);}} keyboardType="numbers-and-punctuation" placeholder="0" />
+              <Field label={creditMode === 'set' ? 'Số lượt còn lại của ví đã chọn' : 'Cộng / trừ lượt (+ / -)'} hint={creditWallet === 'permanent' ? 'Lượt Pro này không có ngày hết hạn.' : 'Lượt Pro chỉ khả dụng trước ngày hết hạn.'}>
+                <Input testID="admin-wallet-amount" value={creditWallet === 'permanent' ? proCreditsInput : monthlyCreditsInput} onChangeText={value=>{if(updateUserCredits.isPending)return; if(creditWallet==='permanent')setProCreditsInput(value);else setMonthlyCreditsInput(value);}} keyboardType="numbers-and-punctuation" placeholder="0" />
               </Field>
               {creditWallet === 'monthly' && <Field label={creditMode === 'set' ? 'Số ngày hiệu lực kể từ hiện tại' : 'Cộng / trừ thời hạn (ngày)'} hint={creditMode === 'set' ? 'Ví Pro có hạn cần ngày hết hạn riêng.' : '0 giữ nguyên thời hạn; số dương gia hạn, số âm rút ngắn.'}><Input testID="admin-wallet-days" value={monthlyDaysInput} onChangeText={value=>!updateUserCredits.isPending && setMonthlyDaysInput(value)} keyboardType="numbers-and-punctuation" /></Field>}
             </>
@@ -628,18 +691,6 @@ export default function AdminUsersPage() {
               onChangeText={setEditPhone}
               keyboardType="phone-pad"
               placeholder="0912345678"
-            />
-          </Field>
-
-          <Field
-            label="Hạn mức chuyến miễn phí (Quota)"
-            hint={`Tổng lượt gồm ${editUser?.freeUsed || 0} lượt đã dùng. Để cộng lượt còn lại, dùng Quản lý 3 ví lượt.`}
-          >
-            <Input
-              value={editQuotaTotal}
-              onChangeText={setEditQuotaTotal}
-              keyboardType="numeric"
-              placeholder="3"
             />
           </Field>
 

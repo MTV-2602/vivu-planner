@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import { BRAND_COLORS } from '../../constants';
-import { describePlan, formatVND } from '../../lib/plans';
+import { describePlan, formatVND, getPlanOriginalPrice } from '../../lib/plans';
 import {
   PageHeader,
   Card,
@@ -43,6 +43,7 @@ interface PlanFormData {
   id?: string;
   label: string;
   amount: string;
+  saleAmount: string;
   quota_total_grant: string;
   duration_days: string;
   sort_order: string;
@@ -53,6 +54,7 @@ interface PlanFormData {
 const INITIAL_FORM: PlanFormData = {
   label: '',
   amount: '29000',
+  saleAmount: '',
   quota_total_grant: '3',
   duration_days: '0',
   sort_order: '0',
@@ -66,7 +68,7 @@ export default function AdminPackagesPage() {
 
   // Form modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [packageType, setPackageType] = useState<'per_turn' | 'duration'>('per_turn');
+  const [packageType, setPackageType] = useState<'per_turn' | 'duration' | 'family'>('per_turn');
   const [formData, setFormData] = useState<PlanFormData>(INITIAL_FORM);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
@@ -98,11 +100,12 @@ export default function AdminPackagesPage() {
 
   const handleOpenEdit = (plan: AdminPlanItem) => {
     const isDuration = Number(plan.duration_days) > 0;
-    setPackageType(isDuration ? 'duration' : 'per_turn');
+    setPackageType(plan.is_unlimited ? 'family' : isDuration ? 'duration' : 'per_turn');
     setFormData({
       id: plan.id,
       label: plan.label,
-      amount: String(plan.amount),
+      amount: String(plan.original_amount ?? plan.amount),
+      saleAmount: plan.original_amount ? String(plan.amount) : '',
       quota_total_grant: String(plan.quota_total_grant),
       duration_days: String(plan.duration_days),
       sort_order: String(plan.sort_order ?? 0),
@@ -121,6 +124,9 @@ export default function AdminPackagesPage() {
           id: plan.id,
           label: plan.label,
           amount: plan.amount,
+          original_amount: plan.original_amount,
+          features: plan.features,
+          is_unlimited: plan.is_unlimited,
           quota_total_grant: plan.quota_total_grant,
           duration_days: plan.duration_days,
           description: plan.description,
@@ -158,14 +164,18 @@ export default function AdminPackagesPage() {
       errors.amount = 'Giá gói phải là số nguyên dương lớn hơn 0';
     }
 
+    if (formData.saleAmount && (!Number.isSafeInteger(Number(formData.saleAmount)) || Number(formData.saleAmount) <= 0 || Number(formData.saleAmount) >= amountNum)) {
+      errors.saleAmount = 'Giá ưu đãi phải lớn hơn 0 và thấp hơn giá niêm yết';
+    }
+
     const quotaNum = Number(formData.quota_total_grant);
-    if (isNaN(quotaNum) || !Number.isInteger(quotaNum) || quotaNum < 1) {
+    if (packageType !== 'family' && (!Number.isInteger(quotaNum) || quotaNum < 1)) {
       errors.quota_total_grant = 'Số lượt cấp phải là số nguyên tối thiểu là 1';
     }
 
-    if (packageType === 'duration') {
+    if (packageType !== 'per_turn') {
       const durationNum = Number(formData.duration_days);
-      if (isNaN(durationNum) || !Number.isInteger(durationNum) || durationNum < 1) {
+      if (!Number.isInteger(durationNum) || durationNum < 1 || durationNum > (packageType === 'family' ? 3650 : 36500)) {
         errors.duration_days = 'Gói theo thời hạn yêu cầu số ngày >= 1';
       }
     }
@@ -185,8 +195,11 @@ export default function AdminPackagesPage() {
     const payload = {
       id: formData.id,
       label: formData.label.trim(),
-      amount: Number(formData.amount),
-      quota_total_grant: Number(formData.quota_total_grant),
+      amount: Number(formData.saleAmount || formData.amount),
+      original_amount: formData.saleAmount ? Number(formData.amount) : null,
+      features: plans?.find(plan => plan.id === formData.id)?.features,
+      quota_total_grant: packageType === 'family' ? 0 : Number(formData.quota_total_grant),
+      is_unlimited: packageType === 'family',
       duration_days: packageType === 'per_turn' ? 0 : Number(formData.duration_days),
       sort_order: Number(formData.sort_order),
       description: formData.description.trim(),
@@ -254,12 +267,13 @@ export default function AdminPackagesPage() {
   const hiddenPlans = allPlans.filter((p) => !p.is_active);
 
   // Live preview description for form modal
-  const previewQuota = Number(formData.quota_total_grant) || 1;
+  const previewQuota = packageType === 'family' ? 0 : Number(formData.quota_total_grant) || 1;
   const previewDays = packageType === 'per_turn' ? 0 : (Number(formData.duration_days) || 0);
-  const previewAmount = Number(formData.amount) || 0;
+  const previewAmount = Number(formData.saleAmount || formData.amount) || 0;
   const previewDescription = describePlan({
     quota_total_grant: previewQuota,
     duration_days: previewDays,
+    is_unlimited: packageType === 'family',
   });
 
   return (
@@ -300,6 +314,12 @@ export default function AdminPackagesPage() {
         />
       ) : (
         <>
+          {!isLoading && plans && !plans.some(plan => plan.id === 'annual_family') && (
+            <Card>
+              <Text className="text-sm font-bold text-brand-text">Gói ViVu Pro Gia Đình chưa có trong cơ sở dữ liệu.</Text>
+              <Text className="text-xs text-brand-textMuted mt-1">Áp dụng migration gói Gia Đình để mở bán từ 210.000 đ mỗi năm.</Text>
+            </Card>
+          )}
           {/* 2. Danh sách gói đang kích hoạt (Active) */}
           <View className="gap-3">
             <View className="flex-row items-center justify-between">
@@ -430,63 +450,72 @@ export default function AdminPackagesPage() {
           </Field>
 
           {/* Lựa chọn loại gói cước */}
-          <Field label="Loại gói cước" required hint="Chọn quy cách tính hạn cho gói">
-            <View className="flex-row gap-2">
-              <Pressable
-                onPress={() => {
-                  setPackageType('per_turn');
-                  setFormData((prev) => ({ ...prev, duration_days: '0' }));
-                  setFormErrors((prev) => {
-                    const next = { ...prev };
-                    delete next.duration_days;
-                    return next;
-                  });
-                }}
-                className={`flex-1 p-3 rounded-xl border flex-row items-center justify-center gap-2 ${
-                  packageType === 'per_turn'
-                    ? 'border-brand-primary bg-brand-primary/10'
-                    : 'border-slate-200 bg-white hover:bg-slate-50'
-                }`}
-                style={{ cursor: 'pointer' as any }}
-              >
-                <Text
-                  className={`text-xs font-bold ${
-                    packageType === 'per_turn' ? 'text-brand-primary' : 'text-slate-600'
+          {formData.id ? (
+            <Text className="text-sm text-brand-textSoft">{packageType === 'family' ? 'Gia Đình · Pro không giới hạn cho chủ nhóm và tối đa 3 thành viên' : packageType === 'duration' ? 'Pro theo thời hạn' : 'Pro theo lượt'}</Text>
+          ) : (
+            <Field label="Loại gói cước" required hint="Chọn quy cách tính hạn cho gói">
+              <View className="flex-row gap-2">
+                <Pressable
+                  onPress={() => {
+                    setPackageType('per_turn');
+                    setFormData((prev) => ({ ...prev, duration_days: '0' }));
+                    setFormErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.duration_days;
+                      return next;
+                    });
+                  }}
+                  className={`flex-1 p-3 rounded-xl border flex-row items-center justify-center gap-2 ${
+                    packageType === 'per_turn'
+                      ? 'border-brand-primary bg-brand-primary/10'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
                   }`}
+                  style={{ cursor: 'pointer' as any }}
                 >
-                  ⚡ Gói theo lượt (Không thời hạn)
-                </Text>
-              </Pressable>
+                  <Text
+                    className={`text-xs font-bold ${
+                      packageType === 'per_turn' ? 'text-brand-primary' : 'text-slate-600'
+                    }`}
+                  >
+                    ⚡ Gói theo lượt (Không thời hạn)
+                  </Text>
+                </Pressable>
 
-              <Pressable
-                onPress={() => {
-                  setPackageType('duration');
-                  const currentDays = Number(formData.duration_days);
-                  if (currentDays <= 0) {
-                    setFormData((prev) => ({ ...prev, duration_days: '30' }));
-                  }
-                }}
-                className={`flex-1 p-3 rounded-xl border flex-row items-center justify-center gap-2 ${
-                  packageType === 'duration'
-                    ? 'border-brand-primary bg-brand-primary/10'
-                    : 'border-slate-200 bg-white hover:bg-slate-50'
-                }`}
-                style={{ cursor: 'pointer' as any }}
-              >
-                <Text
-                  className={`text-xs font-bold ${
-                    packageType === 'duration' ? 'text-brand-primary' : 'text-slate-600'
+                <Pressable
+                  onPress={() => {
+                    setPackageType('duration');
+                    const currentDays = Number(formData.duration_days);
+                    if (currentDays <= 0) {
+                      setFormData((prev) => ({ ...prev, duration_days: '30' }));
+                    }
+                  }}
+                  className={`flex-1 p-3 rounded-xl border flex-row items-center justify-center gap-2 ${
+                    packageType === 'duration'
+                      ? 'border-brand-primary bg-brand-primary/10'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
                   }`}
+                  style={{ cursor: 'pointer' as any }}
                 >
-                  👑 Gói theo thời hạn (Ngày & Lượt)
-                </Text>
-              </Pressable>
-            </View>
-          </Field>
+                  <Text
+                    className={`text-xs font-bold ${
+                      packageType === 'duration' ? 'text-brand-primary' : 'text-slate-600'
+                    }`}
+                  >
+                    👑 Gói theo thời hạn (Ngày & Lượt)
+                  </Text>
+                </Pressable>
+                <Pressable accessibilityRole="button"
+                  onPress={() => { setPackageType('family'); setFormData(prev => ({ ...prev, duration_days: '365' })); }}
+                  className={'flex-1 p-3 rounded-xl border items-center justify-center ' + (packageType === 'family' ? 'border-brand-primary bg-brand-primary/10' : 'border-slate-200')}>
+                  <Text className="text-xs font-bold text-brand-primary">Gia Đình · Không giới hạn</Text>
+                </Pressable>
+              </View>
+            </Field>
+          )}
 
           {/* Hàng 2: Giá VNĐ + Thứ tự */}
           <View className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <Field label="Giá cước (VNĐ)" error={formErrors.amount} required hint="Nhập số nguyên, vd: 49000">
+            <Field label="Giá niêm yết (đ)" error={formErrors.amount} required hint="Nhập số nguyên, vd: 49000">
               <Input
                 keyboardType="numeric"
                 value={formData.amount}
@@ -497,6 +526,15 @@ export default function AdminPackagesPage() {
               />
             </Field>
 
+            <Field label="Giá ưu đãi (đ)" error={formErrors.saleAmount} hint="Để trống để bán theo giá niêm yết.">
+              <Input value={formData.saleAmount}
+                onChangeText={text => setFormData(prev => ({ ...prev, saleAmount: text.replace(/\D/g, '') }))}
+                keyboardType="numeric" placeholder="Ví dụ 19000" />
+            </Field>
+          </View>
+
+          {/* Hàng 3: Lượt cấp + Thời hạn */}
+          <View className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <Field label="Thứ tự sắp xếp" error={formErrors.sort_order} hint="Số nhỏ hơn sẽ hiển thị trước">
               <Input
                 keyboardType="numeric"
@@ -507,47 +545,45 @@ export default function AdminPackagesPage() {
                 placeholder="1"
               />
             </Field>
-          </View>
-
-          {/* Hàng 3: Lượt cấp + Thời hạn */}
-          <View className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <Field label="Số lượt Pro cấp" error={formErrors.quota_total_grant} required hint="Tối thiểu 1 lượt">
-              <Input
-                keyboardType="numeric"
-                value={formData.quota_total_grant}
-                onChangeText={(text) =>
-                  setFormData({
-                    ...formData,
-                    quota_total_grant: text.replace(/\D/g, ''),
-                  })
-                }
-                placeholder="5"
-              />
-            </Field>
-
-            {packageType === 'duration' ? (
-              <Field label="Thời hạn sử dụng (ngày)" error={formErrors.duration_days} required hint="Nhập số ngày hiệu lực (tối thiểu 1 ngày)">
+            {packageType !== 'family' && (
+              <Field label="Số lượt Pro cấp" error={formErrors.quota_total_grant} required hint="Tối thiểu 1 lượt">
                 <Input
                   keyboardType="numeric"
-                  value={formData.duration_days}
+                  value={formData.quota_total_grant}
                   onChangeText={(text) =>
                     setFormData({
                       ...formData,
-                      duration_days: text.replace(/\D/g, ''),
+                      quota_total_grant: text.replace(/\D/g, ''),
                     })
                   }
-                  placeholder="30"
+                  placeholder="5"
                 />
               </Field>
-            ) : (
-              <Field label="Thời hạn sử dụng" hint="Không giới hạn thời hạn">
-                <View className="h-10 px-3 bg-slate-100 rounded-lg justify-center border border-slate-200">
-                  <Text className="text-xs text-slate-500 font-medium">
-                    ⚡ Không giới hạn thời hạn (Dùng vĩnh viễn)
-                  </Text>
-                </View>
-              </Field>
+
             )}
+              {packageType !== 'per_turn' ? (
+                <Field label="Thời hạn sử dụng (ngày)" error={formErrors.duration_days} required hint="Nhập số ngày hiệu lực (tối thiểu 1 ngày)">
+                  <Input
+                    keyboardType="numeric"
+                    value={formData.duration_days}
+                    onChangeText={(text) =>
+                      setFormData({
+                        ...formData,
+                        duration_days: text.replace(/\D/g, ''),
+                      })
+                    }
+                    placeholder="30"
+                  />
+                </Field>
+              ) : (
+                <Field label="Thời hạn sử dụng" hint="Không giới hạn thời hạn">
+                  <View className="h-10 px-3 bg-slate-100 rounded-lg justify-center border border-slate-200">
+                    <Text className="text-xs text-slate-500 font-medium">
+                      ⚡ Không giới hạn thời hạn (Dùng vĩnh viễn)
+                    </Text>
+                  </View>
+                </Field>
+              )}
           </View>
 
           {/* Mô tả gói */}
@@ -621,6 +657,7 @@ function PlanCard({
   onDelete: () => void;
 }) {
   const quotaDesc = describePlan(plan);
+  const originalAmount = getPlanOriginalPrice(plan);
 
   return (
     <Card className="justify-between flex-1">
@@ -645,9 +682,10 @@ function PlanCard({
 
         {/* Giá & Định mức lượt */}
         <View className="py-2 px-3 bg-brand-surface rounded-xl border border-brand-line/20 gap-1">
-          <Text className="font-display font-black text-2xl text-brand-primary">
-            {formatVND(plan.amount)}
-          </Text>
+          <View className="flex-row items-baseline gap-2">
+            {originalAmount && <Text className="text-sm line-through text-brand-textMuted">{formatVND(originalAmount)}</Text>}
+            <Text className="font-display font-black text-2xl text-brand-primary">{formatVND(plan.amount)}</Text>
+          </View>
           <Text className="text-xs font-semibold text-brand-textSoft">
             👑 {quotaDesc}
           </Text>
@@ -711,12 +749,9 @@ function PlanCard({
             label="Sửa"
             onPress={onEdit}
           />
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<Trash2 size={14} color={BRAND_COLORS.danger} />}
-            onPress={onDelete}
-          />
+          {plan.id !== 'annual_family' && (
+            <Button variant="ghost" size="sm" icon={<Trash2 size={14} color={BRAND_COLORS.danger} />} onPress={onDelete} />
+          )}
         </View>
       </View>
     </Card>

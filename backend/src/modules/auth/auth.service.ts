@@ -9,7 +9,7 @@ interface OtpEntry {
 // Lưu trữ mã OTP trong bộ nhớ tạm thời (10 phút)
 const otpStore = new Map<string, OtpEntry>();
 
-function getMailTransporter() {
+export function getMailTransporter() {
   const user = (process.env.GMAIL_USER || '').trim();
   const pass = (process.env.GMAIL_APP_PASSWORD || '').trim().replace(/\s+/g, '');
 

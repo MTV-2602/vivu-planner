@@ -166,10 +166,13 @@ export interface AdminPlanItem {
   id: string;
   label: string;
   amount: number;
+  original_amount?: number | null;
   quota_total_grant: number;
   duration_days: number;
   description?: string;
   is_active: boolean;
+  is_unlimited?: boolean;
+  features?: string[];
   sort_order?: number;
   ordersCompleted?: number;
   revenue?: number;
@@ -180,10 +183,13 @@ export interface SavePlanPayload {
   id?: string;
   label: string;
   amount: number;
+  original_amount?: number | null;
   quota_total_grant: number;
   duration_days: number;
   description?: string;
   is_active: boolean;
+  is_unlimited?: boolean;
+  features?: string[];
   sort_order?: number;
 }
 
@@ -201,9 +207,7 @@ export interface AdminUserItem {
   monthlyUntil: string | null;
   monthlyRemainingDays: number;
   remainingTrips: number;
-  freeUsed: number;
-  freeTotal: number;
-  freeRemaining?: number;
+  annualUntil?: string | null;
   rawMonthlyCredits?: number;
   tripsCount: number;
   totalSpent: number;
@@ -217,7 +221,6 @@ export interface AdminUserItem {
 export interface AdminUsersSummary {
   total: number;
   pro: number;
-  free: number;
   admins: number;
   banned: number;
 }
@@ -237,15 +240,15 @@ export interface AdminUsersQueryParams {
   search?: string;
   filter?: string;
   sort?: string;
+  createdFrom?: string;
+  createdTo?: string;
   page?: number;
   limit?: number;
 }
 
 export interface UpdateCreditsPayload {
   mode: 'set' | 'adjust' | 'revoke';
-  targetWallet?: 'free' | 'permanent' | 'monthly';
-  freeRemaining?: number;
-  freeDelta?: number;
+  targetWallet?: 'permanent' | 'monthly';
   proCredits?: number;
   monthlyCredits?: number;
   monthlyDays?: number;
@@ -259,7 +262,6 @@ export interface UpdateCreditsPayload {
 export interface UpdateUserProfilePayload {
   fullName?: string;
   phone?: string;
-  quotaTotal?: number;
   newPassword?: string;
 }
 
@@ -282,7 +284,6 @@ export interface AdminTripItem {
 export interface AdminTripsSummary {
   total: number;
   pro: number;
-  free: number;
 }
 
 export interface AdminTripsResponse {
@@ -316,6 +317,8 @@ export interface ApiKeyRecord {
 
 export interface AiGatewayConfigData {
   provider: 'gemini' | 'custom_openai';
+  liveMapProvider?: 'gemini' | 'custom_openai';
+  chatbotProvider?: 'gemini' | 'custom_openai';
   baseUrl: string;
   apiKey: string;
   hasApiKey: boolean;
@@ -492,6 +495,14 @@ export function useAdminOverview(range: AdminRange = '30d') {
   });
 }
 
+export function useAdminActivityTrend(range: AdminRange) {
+  return useQuery<{ bucket: AdminBucket; series: Pick<OverviewSeriesItem, 'date' | 'newUsers' | 'newTrips'>[] }>({
+    queryKey: ['admin', 'activity-trend', range],
+    queryFn: async () => (await api.get('/admin/activity-trend', { params: { range } })).data,
+    staleTime: 30_000,
+  });
+}
+
 /**
  * Hook tải báo cáo Doanh thu (/admin/revenue)
  */
@@ -572,6 +583,9 @@ export function normalizeAdminPlans(raw: any): AdminPlanItem[] {
     id: String(item.id || `plan_${idx}`),
     label: String(item.label || item.name || item.id || `Gói ${idx + 1}`),
     amount: Number(item.amount ?? item.price ?? 0),
+    original_amount: item.original_amount == null ? null : Number(item.original_amount),
+    is_unlimited: item.is_unlimited === true,
+    features: Array.isArray(item.features) ? item.features : undefined,
     quota_total_grant: Number(item.quota_total_grant ?? 1),
     duration_days: Number(item.duration_days ?? 0),
     description: typeof item.description === 'string' ? item.description : '',
@@ -647,6 +661,8 @@ export function useAdminUsers(params: AdminUsersQueryParams = {}) {
     search: params.search || '',
     filter: params.filter || 'all',
     sort: params.sort || 'created_desc',
+    createdFrom: params.createdFrom || undefined,
+    createdTo: params.createdTo || undefined,
     page: params.page || 1,
     limit: params.limit || 20,
   };
@@ -687,7 +703,6 @@ export function useUpdateUserCredits() {
       if (payload.mode === 'revoke') {
         // revoke
       } else if (payload.mode === 'set') {
-        if (payload.freeRemaining !== undefined) body.freeRemaining = payload.freeRemaining;
         if (payload.proCredits !== undefined) body.proCredits = payload.proCredits;
         if (payload.monthlyCredits !== undefined) body.monthlyCredits = payload.monthlyCredits;
         if (payload.monthlyUntil !== undefined) {
@@ -699,7 +714,6 @@ export function useUpdateUserCredits() {
               : null;
         }
       } else if (payload.mode === 'adjust') {
-        if (payload.freeDelta !== undefined) body.freeDelta = payload.freeDelta;
         if (payload.proDelta !== undefined) body.proDelta = payload.proDelta;
         if (payload.monthlyDelta !== undefined) body.monthlyDelta = payload.monthlyDelta;
         if (payload.daysDelta !== undefined) body.daysDelta = payload.daysDelta;
@@ -733,10 +747,6 @@ export function useUpdateUserProfile() {
       }
       if (payload.phone !== undefined) {
         body.phone = payload.phone;
-      }
-      if (payload.quotaTotal !== undefined) {
-        body.quota_total = payload.quotaTotal;
-        body.quotaTotal = payload.quotaTotal;
       }
       if (payload.newPassword !== undefined) {
         body.new_password = payload.newPassword;
@@ -801,6 +811,7 @@ export function useDeleteUser() {
       queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'trips'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'activity-trend'] });
     },
   });
 }
@@ -855,6 +866,7 @@ export function useDeleteAdminTrip() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'trips'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'activity-trend'] });
     },
   });
 }

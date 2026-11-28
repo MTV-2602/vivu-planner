@@ -5,7 +5,7 @@ import { geocodeOnline } from '../places/geocoding.service';
 import { getDefaultPlacesForCity, getDefaultCafesForCity } from '../places/defaultPlaces';
 import { executeWithApiKeyRotation } from '../../utils/keyManager';
 import { AI_CONFIG } from '../../constants';
-import { getEffectiveAiConfig, callOpenAiCompatibleGateway } from './aiGateway.service';
+import { getEffectiveAiConfig, getFeatureAiProvider, callOpenAiCompatibleGateway } from './aiGateway.service';
 
 export interface ItineraryItem {
   item_type: 'accommodation' | 'transport' | 'dining' | 'attraction' | 'rental' | 'experience';
@@ -460,9 +460,7 @@ Trả lời CHỈ bằng JSON hợp lệ tuân thủ schema được cung cấp.
     const effectiveCustomTokens = aiConfig.maxTokens || 16384;
     const effectiveGeminiTokens = aiConfig.geminiMaxTokens || 16384;
 
-    const requestedProvider = tripData?.ai_provider;
-    const hasActiveGateway = Boolean(aiConfig.isActive && aiConfig.apiKey);
-    const shouldUseGateway = requestedProvider === 'custom_openai' && hasActiveGateway;
+    const shouldUseGateway = getFeatureAiProvider(aiConfig, 'liveMap') === 'custom_openai';
 
 function safeParseJson(raw: string): any {
   if (!raw || typeof raw !== 'string') {
@@ -652,29 +650,14 @@ function safeParseJson(raw: string): any {
     let finalItinerary: GeneratedItinerary;
 
     if (shouldUseGateway) {
-      try {
-        console.log('[GeminiService] Đang tạo lịch trình qua Cổng AI Gateway...');
-        finalItinerary = await executeGateway();
-      } catch (gatewayErr: any) {
-        console.warn(`[GeminiService] AI Gateway gặp sự cố (${gatewayErr.message}), thử chuyển tiếp sang Gemini Direct...`);
-        try {
-          finalItinerary = await executeGemini();
-        } catch (geminiErr: any) {
-          throw new Error(`AI Gateway thất bại: ${gatewayErr.message}. Fallback Gemini cũng thất bại: ${geminiErr.message}`);
-        }
-      }
+      finalItinerary = await executeGateway();
     } else {
       try {
         console.log('[GeminiService] Đang tạo lịch trình qua Gemini Direct...');
         finalItinerary = await executeGemini();
       } catch (geminiErr: any) {
         console.warn(`[GeminiService] Gemini Direct thất bại (${geminiErr.message}).`);
-        if (hasActiveGateway) {
-          console.log('[GeminiService] Tự động kích hoạt Cổng AI Gateway cứu cánh (Fallback)...');
-          finalItinerary = await executeGateway();
-        } else {
-          throw geminiErr;
-        }
+        throw geminiErr;
       }
     }
 
@@ -1634,8 +1617,7 @@ QUY TẮC PHẢN HỒI:
 
   try {
     const aiConfig = await getEffectiveAiConfig();
-    const effectiveProvider = aiProviderOverride || aiConfig.provider;
-    const isCustomGateway = (effectiveProvider === 'custom_openai') && Boolean(aiConfig.baseUrl && aiConfig.apiKey) && aiConfig.isActive;
+    const isCustomGateway = getFeatureAiProvider(aiConfig, 'chatbot') === 'custom_openai';
 
     if (isCustomGateway) {
       try {
@@ -1712,8 +1694,7 @@ QUY TẮC PHẢN HỒI:
           createTripParams: normalizedCreateTripParams || parsed.createTripParams
         };
       } catch (gatewayErr: any) {
-        console.warn(`[chatWithItinerary] AI Gateway thất bại (${gatewayErr.message}), tự động chuyển sang Google Gemini!`);
-        // Tự động chuyển xuống khối executeWithApiKeyRotation bên dưới
+        throw gatewayErr;
       }
     }
 
@@ -1765,7 +1746,7 @@ export interface GeneratedRichPlaceItem {
   lat: number;
   lng: number;
   address: string;
-  estimated_cost: number;
+  estimated_cost: number | null;
   rating: number;
   time_slot_suggestion?: string;
   description: string;
@@ -1778,7 +1759,7 @@ export interface GeneratedRichPlaceItem {
   opening_hours?: string;
   avg_duration_minutes?: number;
   booking_url?: string;
-  original_price?: number;
+  original_price?: number | string | null;
   source_maps_url?: string;
   i18n?: Record<string, any>;
 }
@@ -1934,9 +1915,7 @@ export function buildRichPlacesFallback(
     lat: c.lat || cityCoords.lat,
     lng: c.lng || cityCoords.lng,
     address: c.address || `${c.name}, ${destination_city}`,
-    estimated_cost: cat === 'hotel' 
-      ? (c.price_level === 1 ? 350000 : 550000) 
-      : (cat === 'cafe' ? (c.price_level ? c.price_level * 35000 : 45000) : (c.price_level ? c.price_level * 50000 : 55000)),
+    estimated_cost: null,
     rating: c.rating || 4.7,
     time_slot_suggestion: cat === 'dining' ? '12:00 - 13:00' : cat === 'cafe' ? '08:30 - 09:30' : cat === 'hotel' ? '14:00 - 15:00' : '09:30 - 11:30',
     description: `Địa điểm nổi bật tại ${destination_city}, được nhiều du khách yêu thích.`,
@@ -2067,7 +2046,7 @@ export function buildRichPlacesFallback(
         lat: Number((cityCoords.lat + t.dLat).toFixed(5)),
         lng: Number((cityCoords.lng + t.dLng).toFixed(5)),
         address: t.address,
-        estimated_cost: t.cost,
+        estimated_cost: null,
         rating: Number((4.7 + (attIdx % 3) * 0.1).toFixed(1)),
         time_slot_suggestion: '09:00 - 11:00',
         description: `Điểm tham quan hấp dẫn tại ${destination_city}.`,
@@ -2091,7 +2070,7 @@ export function buildRichPlacesFallback(
         lat: Number((cityCoords.lat + t.dLat).toFixed(5)),
         lng: Number((cityCoords.lng + t.dLng).toFixed(5)),
         address: t.address,
-        estimated_cost: t.cost,
+        estimated_cost: null,
         rating: Number((4.6 + (hotIdx % 3) * 0.1).toFixed(1)),
         time_slot_suggestion: '14:00 - 15:00',
         description: `Chỗ nghỉ tiện nghi, vị trí đắc địa tại ${destination_city}.`,
@@ -2115,7 +2094,7 @@ export function buildRichPlacesFallback(
         lat: Number((cityCoords.lat + t.dLat).toFixed(5)),
         lng: Number((cityCoords.lng + t.dLng).toFixed(5)),
         address: t.address,
-        estimated_cost: t.cost,
+        estimated_cost: null,
         rating: Number((4.6 + (dinIdx % 4) * 0.1).toFixed(1)),
         time_slot_suggestion: t.slot || '12:00 - 13:00',
         description: `Ẩm thực đặc sản thơm ngon nức tiếng tại ${destination_city}.`,
@@ -2139,7 +2118,7 @@ export function buildRichPlacesFallback(
         lat: Number((cityCoords.lat + t.dLat).toFixed(5)),
         lng: Number((cityCoords.lng + t.dLng).toFixed(5)),
         address: t.address,
-        estimated_cost: t.cost,
+        estimated_cost: null,
         rating: Number((4.7 + (cafIdx % 3) * 0.1).toFixed(1)),
         time_slot_suggestion: '08:30 - 09:30',
         description: `Quán cà phê không gian chill, view đẹp tại ${destination_city}.`,
@@ -2167,7 +2146,9 @@ export async function generateRichPlacesPool(params: GenerateRichPlacesPoolParam
   const isBudgetTight = budgetPerPerson < 8000000;
   const preferencesList = Array.isArray(params.preferences) ? params.preferences.join(', ') : (params.preferences || 'Khám phá, Ẩm thực');
 
-  const cacheKey = `${params.destination_city.toLowerCase()}_${daysCount}_${Math.round(totalBudget / 1000000)}_${preferencesList}_${isCartMode ? 'cart' : 'standard'}_${isBudgetTight ? 'tight' : 'flex'}_${params.is_ai_pro ? 'pro' : 'free'}`;
+  const aiConfig = await getEffectiveAiConfig();
+  const liveMapProvider = getFeatureAiProvider(aiConfig, 'liveMap');
+  const cacheKey = `${params.destination_city.toLowerCase()}_${daysCount}_${Math.round(totalBudget / 1000000)}_${preferencesList}_${isCartMode ? 'cart' : 'standard'}_${isBudgetTight ? 'tight' : 'flex'}_${params.is_ai_pro ? 'pro' : 'legacy'}_${liveMapProvider}_${aiConfig.model || ''}`;
   const cached = richPlacesPoolCache.get(cacheKey);
   if (cached && Date.now() < cached.expiry && cached.data.places.length >= (isCartMode ? 25 : 15)) {
     return cached.data;
@@ -2200,9 +2181,7 @@ QUY TẮC BẮT BUỘC:
      * Cà phê / Trà ("cafe"): 4 đến 5 quán có view đẹp, không gian chill.
    - TUYỆT ĐỐI KHÔNG TRÙNG LẶP bất kỳ địa điểm nào!
 
-3. CHI PHÍ THỰC TẾ ("estimated_cost"):
-   - Giá trị bằng số tiền Việt Nam Đồng (VND) thực tế của từng món/dịch vụ tại quán.
-   - Bổ sung trích dẫn đánh giá thực tế ("social_review_quote") ngắn gọn và lý do gợi ý ("why_recommended").`;
+3. Không sinh giá. Bổ sung lý do gợi ý ("why_recommended").`;
 
   const responseSchema = {
     type: 'object',
@@ -2222,14 +2201,13 @@ QUY TẮC BẮT BUỘC:
             lat: { type: 'number', description: 'Vĩ độ thực tế chính xác tại thành phố' },
             lng: { type: 'number', description: 'Kinh độ thực tế chính xác tại thành phố' },
             address: { type: 'string', description: 'Địa chỉ cụ thể rõ ràng' },
-            estimated_cost: { type: 'number', description: 'Chi phí ước tính VND' },
             rating: { type: 'number', description: 'Đánh giá 4.0 - 5.0' },
             time_slot_suggestion: { type: 'string', description: 'Khung giờ gợi ý ví dụ 08:00 - 09:30' },
             description: { type: 'string', description: 'Mô tả ngắn gọn đặc sắc' },
             social_review_quote: { type: 'string', description: 'Review trích dẫn thực tế' },
             why_recommended: { type: 'string', description: 'Lý do phù hợp sở thích' }
           },
-          required: ['name', 'category', 'suggested_day', 'lat', 'lng', 'address', 'estimated_cost', 'rating', 'description']
+          required: ['name', 'category', 'suggested_day', 'lat', 'lng', 'address', 'rating', 'description']
         }
       }
     },
@@ -2239,8 +2217,7 @@ QUY TẮC BẮT BUỘC:
   const userPrompt = `Hãy sinh danh sách khoảng 20-25 địa điểm du lịch thực tế đặc sắc nhất, tọa độ và địa chỉ chuẩn xác tuyệt đối tại ${params.destination_city}, phù hợp sở thích: "${preferencesList}". Phân bổ các danh mục: tham quan (attraction: 6-8 địa điểm), chỗ nghỉ (hotel: 3-4 khách sạn/homestay), ẩm thực (dining: 7-9 quán ăn), quán café (cafe: 4-5 quán). ${isBudgetTight ? 'LƯU Ý: Ngân sách dưới 8 triệu/người, KHÔNG đề xuất resort 5 sao xa xỉ, chỉ đề xuất khách sạn 2-3 sao hoặc homestay hợp túi tiền.' : ''}`;
 
   try {
-    const aiConfig = await getEffectiveAiConfig();
-    const isCustomGateway = params.ai_provider === 'custom_openai' && Boolean(aiConfig.baseUrl && aiConfig.apiKey) && aiConfig.isActive;
+    const isCustomGateway = liveMapProvider === 'custom_openai';
 
     let rawPlaces: any[] = [];
 
@@ -2274,11 +2251,11 @@ QUY TẮC BẮT BUỘC:
           rawPlaces = parsed.places;
         }
       } catch (err: any) {
-        console.warn(`[generateRichPlacesPool] AI Gateway error or timeout (${err.message}), attempting Google Gemini.`);
+        console.warn(`[generateRichPlacesPool] AI Gateway error or timeout (${err.message}).`);
       }
     }
 
-    if (rawPlaces.length === 0) {
+    if (!isCustomGateway) {
       try {
         const geminiCall = executeWithApiKeyRotation(async (apiKey) => {
           const ai = new GoogleGenAI({ apiKey });
@@ -2345,7 +2322,7 @@ QUY TẮC BẮT BUỘC:
             lat,
             lng,
             address,
-            estimated_cost: Number(p.estimated_cost) || 50000,
+            estimated_cost: null,
             rating: Number(p.rating) || 4.7,
             time_slot_suggestion: p.time_slot_suggestion || '08:30 - 10:30',
             description: p.description || '',

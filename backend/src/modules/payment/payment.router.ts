@@ -13,18 +13,17 @@ import {
   verifyMoMoIPN,
   queryMoMoOrderInfo,
   activateOrderById,
-  grantCreditsToUser,
   broadcastOrderActivated,
   ORDER_EXPIRATION_MS,
 } from './payment.service';
 import { generateBookingConfirmationHTML } from '../email/email.service';
+import { ANNUAL_FAMILY_PLAN, getAnnualProUntil, isFamilyOrder, sendAnnualProExpiryReminders } from './annualPro';
 import {
   PaymentStatus,
   PaymentMethod,
   UserRole,
   DEFAULT_PLANS_CONFIG,
   getProCredits,
-  getFreeQuota,
 } from '../../constants';
 
 // Re-export activateOrderById so other modules can import from router or service
@@ -40,12 +39,15 @@ const SITE_URL = process.env.SITE_URL || 'https://vivuai.vercel.app';
 export interface PricingPlanItem {
   id: string;
   amount: number;
+  original_amount?: number | null;
   label: string;
   duration_days: number;
   quota_total_grant: number;
   description: string;
   sort_order: number;
   is_active: boolean;
+  is_unlimited?: boolean;
+  features?: string[];
 }
 
 export let cachedPlans: PricingPlanItem[] = [];
@@ -54,20 +56,23 @@ export async function loadPlansFromDb(): Promise<PricingPlanItem[]> {
   try {
     const { data, error } = await supabaseAdmin
       .from('pricing_plans')
-      .select('id, amount, price, label, name, duration_days, quota_total_grant, description, sort_order, is_active')
+      .select('*')
       .eq('is_active', true)
       .order('sort_order', { ascending: true });
 
-    if (!error && data && data.length > 0) {
+    if (!error && data) {
       cachedPlans = data.map((p: any, idx: number) => ({
         id: String(p.id),
         amount: Number(p.amount ?? p.price ?? 0),
+        original_amount: p.original_amount ?? null,
         label: String(p.label || p.name || p.id),
         duration_days: Number(p.duration_days ?? 0),
-        quota_total_grant: Number(p.quota_total_grant ?? 1),
+        quota_total_grant: p.is_unlimited === true ? 0 : Number(p.quota_total_grant ?? 1),
         description: typeof p.description === 'string' ? p.description : '',
         sort_order: Number(p.sort_order ?? idx),
         is_active: p.is_active !== false,
+        is_unlimited: p.is_unlimited === true,
+        features: Array.isArray(p.features) ? p.features : undefined,
       }));
       return cachedPlans;
     }
@@ -115,7 +120,7 @@ export const PREMIUM_PLANS: Record<string, any> = new Proxy({} as any, {
 // ─── POST /api/payment/create-order ─────────────────────────────────────────
 router.post('/create-order', requireAuth, async (req: any, res: Response) => {
   try {
-    const { method, plan, buyerName, buyerEmail, buyerPhone } = req.body;
+    const { method, plan, buyerName, buyerEmail, buyerPhone, replacePersonal } = req.body;
     const userId = req.user!.id;
 
     // 1. Validate phương thức thanh toán TRƯỚC KHI ghi đơn vào DB
@@ -154,38 +159,29 @@ router.post('/create-order', requireAuth, async (req: any, res: Response) => {
       });
     }
 
-    // 4. Hủy các đơn pending cũ của người dùng (gọi PayOS cancel best-effort)
-    const { data: oldPendingOrders } = await supabaseAdmin
-      .from('payment_orders')
-      .select('id, order_code, method')
-      .eq('user_id', userId)
-      .eq('status', PaymentStatus.PENDING);
-
-    if (oldPendingOrders && oldPendingOrders.length > 0) {
-      for (const oldOrd of oldPendingOrders) {
-        if (oldOrd.method === PaymentMethod.PAYOS && oldOrd.order_code) {
-          await cancelPayOSOrder(oldOrd.order_code, 'Khách tạo đơn mới').catch(() => {});
-        }
+    if (planConfig.is_unlimited) {
+      const { data: canPurchase, error } = await supabaseAdmin.rpc('can_purchase_annual_pro', { p_user_id: userId });
+      if (error) return res.status(503).json({ error: 'Chưa thể mở thanh toán gói Gia Đình.' });
+      if (!canPurchase) return res.status(409).json({ error: 'Bạn đang là thành viên của một nhóm Gia Đình. Hãy rời nhóm trước khi mua gói.' });
+      const { data: hasPersonal, error: personalError } = await supabaseAdmin.rpc('has_individual_pro', { p_user_id: userId });
+      if (personalError) return res.status(503).json({ error: 'Chưa thể kiểm tra gói Pro cá nhân.' });
+      if (hasPersonal && replacePersonal !== true) {
+        return res.status(409).json({ code: 'CONFIRM_REPLACE_PERSONAL', error: 'Xác nhận thay thế gói Pro cá nhân trước khi mua Gia Đình.' });
       }
-      await supabaseAdmin
-        .from('payment_orders')
-        .update({
-          status: PaymentStatus.CANCELLED,
-          cancelled_at: new Date().toISOString(),
-        })
-        .eq('user_id', userId)
-        .eq('status', PaymentStatus.PENDING);
+    } else if (await getAnnualProUntil(userId)) {
+      return res.status(409).json({ code: 'ACTIVE_FAMILY_PLAN', error: 'Bạn đang dùng Gia Đình. Hãy đợi gói hết hạn hoặc rời nhóm nếu là thành viên.' });
     }
 
     const orderCode = Date.now();
     const orderId = `VIVU${orderCode}`;
     const description = `ViVu Pro ${planConfig.label}`;
-    const returnUrl = `${FRONTEND_URL}/chuyen-di?payment=success&orderId=${orderId}`;
+    const returnUrl = `${FRONTEND_URL}/chuyen-di?payment=success&orderId=${orderId}`
+      + (planConfig.is_unlimited ? '&annual_family=1' : '');
     const cancelUrl = `${FRONTEND_URL}/chuyen-di?payment=cancelled`;
     const ipnUrl = `${SITE_URL}/api/payment/momo-ipn`;
 
-    // 5. Lưu đơn pending vào DB kèm snapshot quota_granted
-    const quotaGranted = Number(planConfig.quota_total_grant ?? 1);
+    // Lưu cấu hình quyền lợi của đơn tại thời điểm thanh toán.
+    const quotaGranted = planConfig.is_unlimited ? 0 : Number(planConfig.quota_total_grant ?? 1);
     const pendingOrder = {
       id: orderId,
       user_id: userId,
@@ -193,18 +189,25 @@ router.post('/create-order', requireAuth, async (req: any, res: Response) => {
       plan: planConfig.id,
       amount,
       quota_granted: quotaGranted,
+      is_family_plan: Boolean(planConfig.is_unlimited),
+      replace_personal: replacePersonal === true,
       duration_days_granted: Number(planConfig.duration_days ?? 0),
       status: PaymentStatus.PENDING,
       order_code: String(orderCode),
       created_at: new Date().toISOString(),
     };
-    let { error: dbErr } = await supabaseAdmin.from('payment_orders').insert(pendingOrder);
-    if (dbErr?.code === 'PGRST204' && dbErr.message?.includes('duration_days_granted')) {
-      const { duration_days_granted, ...legacyOrder } = pendingOrder;
-      const retry = await supabaseAdmin.from('payment_orders').insert(legacyOrder);
-      dbErr = retry.error;
+    const { error: dbErr } = await supabaseAdmin.from('payment_orders').insert(pendingOrder);
+    const checkoutConflicts: Record<string, string> = {
+      ALREADY_IN_FAMILY: 'Bạn đang thuộc một nhóm Gia Đình.',
+      ACTIVE_FAMILY_PLAN: 'Bạn đang dùng gói Gia Đình.',
+      CONFIRM_REPLACE_PERSONAL: 'Xác nhận thay thế gói Pro cá nhân trước khi mua Gia Đình.',
+      PLAN_PRICE_CHANGED: 'Giá gói vừa thay đổi. Vui lòng tải lại bảng giá.',
+      PLAN_NOT_AVAILABLE: 'Gói cước hiện không mở bán.',
+      PRO_CHECKOUT_PENDING: 'Bạn đang có một đơn chờ thanh toán. Hãy hoàn tất hoặc hủy đơn đó.',
+    };
+    if (dbErr && checkoutConflicts[dbErr.message]) {
+      return res.status(409).json({ code: dbErr.message, error: checkoutConflicts[dbErr.message] });
     }
-
     if (dbErr) {
       throw new Error(`Database error saving payment order: ${dbErr.message}`);
     }
@@ -408,7 +411,7 @@ router.post('/cancel-order', requireAuth, async (req: any, res: Response) => {
     let alreadyPaid = false;
     if (order.method === PaymentMethod.PAYOS) {
       const info = await getPayOSOrderInfo(order.order_code || numericCode);
-      if (info && (info.status === 'PAID' || info.code === '00')) {
+      if (info?.status === 'PAID') {
         alreadyPaid = true;
       }
     } else if (order.method === PaymentMethod.MOMO) {
@@ -420,10 +423,14 @@ router.post('/cancel-order', requireAuth, async (req: any, res: Response) => {
 
     if (alreadyPaid) {
       const actResult = await activateOrderById(order.id, { source: 'gateway' });
+      const activated = actResult.activated || actResult.reason === 'already_completed';
+      if (!activated) {
+        return res.status(409).json({ error: 'Cổng thanh toán đã ghi nhận tiền. Đơn đang chờ đối soát và không thể hủy.' });
+      }
       return res.json({
         success: true,
         paid: true,
-        activated: actResult.activated,
+        activated,
         message: 'Đơn hàng đã được thanh toán trước khi hủy! Gói đã được kích hoạt thành công.',
       });
     }
@@ -433,17 +440,20 @@ router.post('/cancel-order', requireAuth, async (req: any, res: Response) => {
       await cancelPayOSOrder(order.order_code, 'Khách hàng bấm hủy trên hệ thống').catch(() => {});
     }
 
-    const { error: cancelErr } = await supabaseAdmin
+    const { data: cancelled, error: cancelErr } = await supabaseAdmin
       .from('payment_orders')
       .update({
         status: PaymentStatus.CANCELLED,
         cancelled_at: new Date().toISOString(),
       })
-      .eq('id', order.id);
+      .eq('id', order.id)
+      .eq('status', PaymentStatus.PENDING)
+      .select('id').maybeSingle();
 
     if (cancelErr) {
       throw cancelErr;
     }
+    if (!cancelled) return res.status(409).json({ error: 'Trạng thái đơn vừa thay đổi. Vui lòng tải lại lịch sử giao dịch.' });
 
     console.log(`[Payment] Order ${order.id} cancelled by user ${req.user.id}`);
     return res.json({ success: true, message: 'Đã hủy đơn hàng thành công.' });
@@ -464,7 +474,7 @@ router.get('/check-order/:orderCode', requireAuth, async (req: any, res: Respons
     // 1. Kiểm tra đơn trong DB
     const { data: order } = await supabaseAdmin
       .from('payment_orders')
-      .select('id, status, user_id, plan, method, order_code, amount')
+      .select('id, status, user_id, plan, method, order_code, amount, is_family_plan')
       .or(`id.eq.${vivuId},order_code.eq.${numericCode}`)
       .maybeSingle();
 
@@ -473,7 +483,10 @@ router.get('/check-order/:orderCode', requireAuth, async (req: any, res: Respons
     }
 
     if (order?.status === PaymentStatus.COMPLETED) {
-      return res.json({ success: true, paid: true, status: 'PAID' });
+      if (!isFamilyOrder(order)) return res.json({ success: true, paid: true, status: 'PAID' });
+      const result = await activateOrderById(order.id, { source: 'gateway' });
+      const settled = result.activated || result.reason === 'already_completed';
+      return res.json({ success: settled, paid: settled, status: settled ? 'PAID' : 'ACTIVATION_PENDING' });
     }
 
     // 2. Chỉ gọi cổng thanh toán tương ứng với phương thức của đơn
@@ -503,76 +516,13 @@ router.get('/check-order/:orderCode', requireAuth, async (req: any, res: Respons
 
 // ─── GET /api/payment/verify-return ──────────────────────────────────────────
 router.get('/verify-return', async (req: Request, res: Response) => {
-  try {
-    const { orderId } = req.query;
-
-    if (!orderId) {
-      return res.json({ success: false, message: 'Thiếu orderId.' });
-    }
-
-    const vivuId = String(orderId).startsWith('VIVU') ? String(orderId) : `VIVU${orderId}`;
-    const numericCode = String(orderId).replace(/\D/g, '');
-
-    const { data: order } = await supabaseAdmin
-      .from('payment_orders')
-      .select('id, status, user_id, plan, method, order_code, amount')
-      .or(`id.eq.${vivuId},order_code.eq.${numericCode}`)
-      .maybeSingle();
-
-    if (!order) {
-      return res.json({ success: false, message: 'Không tìm thấy đơn hàng.' });
-    }
-
-    if (order.status === PaymentStatus.COMPLETED) {
-      return res.json({ success: true, message: 'Đã kích hoạt trước đó. Lượt AI đã sẵn sàng!' });
-    }
-
-    // Chỉ gọi cổng thanh toán tương ứng
-    let isVerifiedPaid = false;
-    if (order.method === PaymentMethod.PAYOS) {
-      const payosInfo = await getPayOSOrderInfo(order.order_code || numericCode);
-      if (payosInfo && (payosInfo.status === 'PAID' || payosInfo.code === '00')) {
-        isVerifiedPaid = true;
-      }
-    } else if (order.method === PaymentMethod.MOMO) {
-      const momoInfo = await queryMoMoOrderInfo(order.id);
-      if (momoInfo && momoInfo.resultCode === 0) {
-        isVerifiedPaid = true;
-      }
-    }
-
-    if (!isVerifiedPaid) {
-      // Kiểm tra xem webhook có kích hoạt completed song song chưa
-      const { data: refreshed } = await supabaseAdmin
-        .from('payment_orders')
-        .select('status')
-        .eq('id', order.id)
-        .maybeSingle();
-
-      if (refreshed?.status === PaymentStatus.COMPLETED) {
-        return res.json({ success: true, message: 'Đã kích hoạt trước đó. Lượt AI đã sẵn sàng!' });
-      }
-
-      return res.json({
-        success: false,
-        message: 'Thanh toán chưa hoàn tất hoặc chưa được cổng thanh toán xác nhận.',
-      });
-    }
-
-    // Kích hoạt qua nguồn duy nhất activateOrderById
-    const actRes = await activateOrderById(order.id, { source: 'gateway' });
-    if (actRes.activated || actRes.reason === 'already_completed') {
-      return res.json({ success: true, message: 'Đã kích hoạt gói thành công! Lượt AI đã được cộng vào tài khoản.' });
-    }
-
-    return res.json({
-      success: false,
-      message: actRes.reason || 'Kích hoạt không thành công.',
-    });
-  } catch (err: any) {
-    console.error('[Payment] verify-return error:', err);
-    return res.status(500).json({ error: err.message });
+  const orderId = req.query.orderId ?? req.query.orderCode;
+  if (typeof orderId !== 'string' || !/^(?:VIVU)?\d+$/.test(orderId)) {
+    return res.json({ success: false, message: 'Mã đơn thanh toán không hợp lệ.' });
   }
+  const result = await activateOrderById(orderId, { source: 'gateway' });
+  const success = result.activated || result.reason === 'already_completed';
+  return res.json({ success, message: success ? 'Đã kích hoạt gói Pro.' : 'Thanh toán chưa được kích hoạt. Vui lòng kiểm tra lại đơn.' });
 });
 
 // ─── GET /api/payment/diagnose ────────────────────────────────────────────────
@@ -673,10 +623,9 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
     const isAdmin = req.isAdmin === true || profile?.role === UserRole.ADMIN;
     const now = new Date();
     const proInfo = getProCredits(profile, now);
-    const freeQuota = getFreeQuota(profile);
 
-    let planName = 'Gói Miễn Phí';
-    let planId = 'free';
+    let planName = 'Chưa có gói Pro';
+    let planId = 'none';
 
     if (isAdmin) {
       planName = 'Gói Admin Đặc Quyền (Vô hạn)';
@@ -702,7 +651,7 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
           planName = matchedPlan?.label || 'Gói Chuyến Đơn';
           planId = matchedPlan?.id || 'single_trip';
         } else {
-          planName = 'Gói Chuyến Đơn';
+          planName = profile?.pro_trial_granted && proInfo.proCredits === 1 ? 'Pro dùng thử' : 'Ví Pro';
         }
       } catch {
         planName = 'Gói Chuyến Đơn';
@@ -732,52 +681,132 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
       }
     }
 
-    const isPremium = isAdmin || proInfo.total > 0;
+    const { data: familyState } = isAdmin ? { data: null } : await supabaseAdmin.rpc('get_annual_pro_family', {
+      p_user_id: userId, p_email: req.user?.email ?? '',
+    });
+    const annualUntil = await getAnnualProUntil(userId);
+    if (annualUntil && !isAdmin) {
+      planId = familyState?.planId ?? ANNUAL_FAMILY_PLAN;
+      const { data: familyPlan } = await supabaseAdmin.from('pricing_plans').select('label').eq('id', planId).maybeSingle();
+      planName = familyPlan?.label || 'ViVu Pro Gia Đình';
+    }
+    const isPremium = isAdmin || Boolean(annualUntil) || proInfo.total > 0;
     const hasActiveMonthly = !isAdmin && proInfo.hasActiveMonthly && proInfo.monthlyCredits > 0;
 
     return res.json({
       isPremium,
-      remainingTrips: isAdmin ? 9999 : proInfo.total,
-      singleCredits: isAdmin ? 9999 : proInfo.proCredits,
-      monthlyCredits: isAdmin ? 0 : (hasActiveMonthly ? proInfo.monthlyCredits : 0),
+      annualUntil,
+      familyRole: annualUntil ? familyState?.role ?? null : null,
+      hasIndividualPro: !annualUntil && familyState?.hasIndividualPro === true,
+      familyActivationPending: familyState?.needsActivation === true,
+      remainingTrips: isAdmin ? 9999 : annualUntil ? 0 : proInfo.total,
+      singleCredits: isAdmin ? 9999 : annualUntil ? 0 : proInfo.proCredits,
+      monthlyCredits: isAdmin || annualUntil ? 0 : (hasActiveMonthly ? proInfo.monthlyCredits : 0),
       monthlyUntil: isAdmin ? null : (profile?.premium_until || null),
       rawMonthlyCredits: isAdmin ? 0 : Number(profile?.monthly_credits ?? 0),
       monthlyRemainingDays: hasActiveMonthly ? proInfo.monthlyRemainingDays : null,
-      freeRemaining: isAdmin ? 9999 : freeQuota.remaining,
-      freeTotal: isAdmin ? 9999 : freeQuota.total,
-      freeUsed: isAdmin ? 0 : freeQuota.used,
       planName,
       planId,
       dbWarning,
       premiumUntil: hasActiveMonthly ? proInfo.monthlyUntil : null,
       remainingDays: hasActiveMonthly ? proInfo.monthlyRemainingDays : null,
-      tripsQuota: isAdmin ? 9999 : freeQuota.total,
-      tripsUsed: isAdmin ? 0 : freeQuota.used,
       hasActiveMonthly,
     });
   } catch (err: any) {
     return res.json({
       isPremium: false,
-      remainingTrips: 3,
+      remainingTrips: 0,
       singleCredits: 0,
       monthlyCredits: 0,
       monthlyUntil: null,
       monthlyRemainingDays: null,
-      freeRemaining: 3,
-      freeTotal: 3,
-      planName: 'Gói Miễn Phí',
-      planId: 'free',
+      planName: 'Chưa có gói Pro',
+      planId: 'none',
       dbWarning: err.message,
       premiumUntil: null,
       remainingDays: null,
-      tripsQuota: 3,
-      tripsUsed: 0,
       hasActiveMonthly: false,
     });
   }
 });
 
 // ─── GET /api/payment/my-orders ─────────────────────────────────────────────
+router.get('/pro-family/expiry-reminders', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.get('Authorization') !== 'Bearer ' + secret) return res.sendStatus(401);
+  try {
+    const result = await sendAnnualProExpiryReminders(FRONTEND_URL);
+    return res.status(result.failed ? 503 : 200).json(result);
+  } catch (error: any) {
+    console.error('[Family expiry reminders]', error.message);
+    return res.status(503).json({ error: 'Chưa gửi được email nhắc gia hạn.' });
+  }
+});
+
+router.get('/pro-family', requireAuth, async (req, res) => {
+  const { data, error } = await supabaseAdmin.rpc('get_annual_pro_family', {
+    p_user_id: req.user!.id,
+    p_email: req.user!.email ?? '',
+  });
+  if (error) return res.status(503).json({ error: 'Không tải được nhóm Pro. Vui lòng thử lại.' });
+  if (typeof data?.hasIndividualPro !== 'boolean') {
+    return res.status(503).json({ error: 'Nhóm Pro cần bản cập nhật Supabase 20261128000006.' });
+  }
+  return res.json(data);
+});
+
+router.post('/pro-family/recover', requireAuth, async (req, res) => {
+  const userId = req.user!.id;
+  const [orders, purchases] = await Promise.all([
+    supabaseAdmin.from('payment_orders').select('id').eq('user_id', userId).eq('status', 'completed')
+      .eq('is_family_plan', true).in('method', ['payos', 'momo']).order('created_at', { ascending: true }),
+    supabaseAdmin.from('annual_pro_purchases').select('order_id').eq('owner_id', userId),
+  ]);
+  if (orders.error || purchases.error) return res.status(503).json({ error: 'Chưa thể đối soát đơn Gia Đình.' });
+  const activatedIds = new Set((purchases.data ?? []).map(order => order.order_id));
+  const missing = (orders.data ?? []).filter(order => !activatedIds.has(order.id));
+  if (!missing.length) return res.json({ success: true });
+  let failed = false;
+  for (const order of missing) {
+    const result = await activateOrderById(order.id, { source: 'gateway' });
+    if (!result.activated && result.reason !== 'already_completed') failed = true;
+  }
+  if (failed) return res.status(409).json({ error: 'Một đơn chưa đối soát được với cổng thanh toán. Hãy thử lại hoặc liên hệ hỗ trợ.' });
+  return res.json({ success: true });
+});
+
+router.post('/pro-family', requireAuth, async (req, res) => {
+  const { action, email, seatId, code } = req.body || {};
+  const seatActions = ['accept', 'decline', 'remove'];
+  if (![...seatActions, 'invite', 'leave', 'join_code'].includes(action)
+    || (action === 'invite' && email != null && (typeof email !== 'string' || email.length > 254))
+    || (action === 'join_code' && (typeof code !== 'string' || !/^GD-[0-9A-F]{16}$/i.test(code.trim())))
+    || (seatActions.includes(action) && (typeof seatId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(seatId)))) {
+    return res.status(400).json({ error: 'Thông tin thay đổi nhóm Pro không hợp lệ.' });
+  }
+
+  const { error } = await supabaseAdmin.rpc('change_annual_pro_family', {
+    p_user_id: req.user!.id,
+    p_email: req.user!.email ?? '',
+    p_action: action,
+    p_target_email: action === 'invite' ? email ?? null : action === 'join_code' ? code.trim() : null,
+    p_seat_id: seatActions.includes(action) ? seatId : null,
+  });
+  if (error) {
+    const errors: Record<string, string> = {
+      FAMILY_OWNER_REQUIRED: 'Chỉ chủ gói còn hạn mới được mời thành viên.',
+      INVALID_INVITE_EMAIL: 'Nhập email hợp lệ của người bạn muốn mời.',
+      FAMILY_FULL: 'Nhóm đã có đủ 3 chỗ dành cho thành viên.',
+      FAMILY_CHECKOUT_PENDING: 'Bạn có đơn Pro đang chờ thanh toán. Hãy hủy đơn trước khi tham gia nhóm.',
+      INDIVIDUAL_PRO_ACTIVE: 'Tài khoản còn quyền Pro cá nhân. Bạn có thể dùng hết quyền đó hoặc tự mua gói Gia Đình.',
+      ALREADY_IN_FAMILY: 'Bạn đã có gói năm hoặc đang thuộc một nhóm Pro khác.',
+      INVITATION_UNAVAILABLE: 'Lời mời đã hết hạn hoặc không dành cho tài khoản này.',
+    };
+    return res.status(errors[error.message] ? 409 : 503).json({ error: errors[error.message] ?? 'Không lưu được thay đổi nhóm Pro.' });
+  }
+  return res.json({ success: true });
+});
+
 router.get('/my-orders', requireAuth, async (req: any, res: Response) => {
   try {
     const userId = req.user!.id;
@@ -890,33 +919,6 @@ router.get('/bookings/confirm/:token', async (req: Request, res: Response) => {
 });
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-export async function activatePremiumForUser(userId: string, planKey: string = 'monthly', order?: { id?: string | null; order_code?: string | number | null }) {
-  // Đọc cấu hình gói cước từ Database (KHÔNG lọc is_active để gói bị ẩn vẫn kích hoạt được)
-  const { data: dbPlan, error: planErr } = await supabaseAdmin
-    .from('pricing_plans')
-    .select('*')
-    .eq('id', planKey)
-    .maybeSingle();
-
-  if (planErr || !dbPlan) {
-    throw new Error(`Gói cước không tồn tại trong hệ thống: ${planKey}`);
-  }
-
-  const grantCredits = Number(dbPlan.quota_total_grant ?? 1);
-  const durationDays = Number(dbPlan.duration_days ?? 0);
-
-  await grantCreditsToUser(userId, grantCredits, durationDays);
-
-  // Phát user_updated cho kênh người dùng (và kênh đơn hàng nếu biết đơn kích hoạt)
-  if (order) {
-    await broadcastOrderActivated({ ...order, user_id: userId });
-  } else {
-    await broadcastRealtime(`user_channel_${userId}`, 'user_updated', { userId, timestamp: Date.now() });
-  }
-
-  return { success: true };
-}
-
 export async function autoCancelExpiredOrders() {
   try {
     const expiredThreshold = new Date(Date.now() - ORDER_EXPIRATION_MS).toISOString();
