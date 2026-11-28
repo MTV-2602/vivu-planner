@@ -1,3 +1,4 @@
+import { WEB_THEME } from '../../../lib/webAppearance';
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -21,6 +22,7 @@ import { formatWallet } from '../../../lib/plans';
 import PremiumModal from '../../../components/PremiumModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reveal from '../../../components/Reveal';
+import { useReducedMotion } from '../../../components/loading/Skeleton';
 import BudgetBreakdown, { BudgetBreakdownData, getBudgetTotal } from '../../../components/cart/BudgetBreakdown';
 import TripDateRange from '../../../components/cart/TripDateRange';
 import LiveBudgetBar from '../../../components/cart/LiveBudgetBar';
@@ -150,79 +152,50 @@ function calculateMinimumBudget(startDateStr: string, endDateStr: string, travel
   return BUDGET_ESTIMATION_CONFIG.calculateDetailedBudget(daysCount, nightsCount, travelerCount);
 }
 
-// Web-only: render <input type="date">; Native: plain TextInput
-// Loading screen with spinning compass + progress + cancel
 function LoadingScreen({ stage }: { stage: number }) {
-  const spinAnim = useRef(new Animated.Value(0)).current;
-  const ringAnim = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
   const progressAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.loop(
-      Animated.timing(spinAnim, { toValue: 1, duration: 3000, useNativeDriver: true })
-    ).start();
-    Animated.loop(
-      Animated.timing(ringAnim, { toValue: 1, duration: 1200, useNativeDriver: true })
-    ).start();
-  }, []);
-
-  useEffect(() => {
-    Animated.timing(progressAnim, {
+    const animation = Animated.timing(progressAnim, {
       toValue: (stage + 1) / LOADING_STAGES.length,
-      duration: 500,
+      duration: reducedMotion ? 0 : 500,
       useNativeDriver: false,
-    }).start();
-  }, [stage]);
-
-  const compassRotate = spinAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
-  const ringRotate = ringAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [progressAnim, reducedMotion, stage]);
   const progressWidth = progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
 
   return (
     <View className="flex-1 bg-brand-bgDark items-center justify-center px-6">
       <View className="w-full max-w-sm items-center gap-8">
-        {/* Spinning compass */}
         <View className="w-24 h-24 items-center justify-center">
-          <Animated.View
-            style={{
-              position: 'absolute', width: 96, height: 96, borderRadius: 48,
-              borderWidth: 2, borderColor: 'rgba(15, 76, 92,0.2)',
-            }}
-          />
-          <Animated.View
-            style={{
-              position: 'absolute', width: 96, height: 96, borderRadius: 48,
-              borderWidth: 2, borderTopColor: BRAND_COLORS.accent,
-              borderRightColor: 'transparent', borderBottomColor: 'transparent',
-              borderLeftColor: 'transparent',
-              transform: [{ rotate: ringRotate }],
-            }}
-          />
-          <Animated.View style={{ transform: [{ rotate: compassRotate }] }}>
-            <Compass size={48} color={BRAND_COLORS.primary} />
-          </Animated.View>
+          <ActivityIndicator testID="trip-loading-spinner" accessibilityLabel="Đang tạo chuyến đi"
+            animating={!reducedMotion} hidesWhenStopped={false} size={88} color="#8BE1FF" style={{ position: 'absolute' }} />
+          <Compass size={42} color={BRAND_COLORS.textDark} />
         </View>
 
         <View className="items-center gap-2">
           <Text className="font-display font-extrabold text-2xl text-brand-textDark tracking-tight">
             ViVu Lập Lịch Thông Minh
           </Text>
-          <Text className="font-serif text-sm text-brand-textMuted italic text-center">
+          <Text className="font-serif text-sm italic text-center" style={{ color: '#B5D3DC' }}>
             "Lập trình trải nghiệm du lịch thông minh"
           </Text>
         </View>
 
         {/* Progress bar */}
-        <View className="w-full bg-brand-primary/10 rounded-full h-2 overflow-hidden border border-white/10">
+        <View className="w-full bg-white/15 rounded-full h-2 overflow-hidden">
           <Animated.View
             style={{
-              height: '100%', backgroundColor: BRAND_COLORS.primary,
+              height: '100%', backgroundColor: '#8BE1FF',
               width: progressWidth, borderRadius: 999,
             }}
           />
         </View>
 
-        <Text className="text-sm font-semibold text-brand-primary text-center">
+        <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-brand-textDark text-center">
           {LOADING_STAGES[stage]}
         </Text>
 
@@ -1713,7 +1686,7 @@ export default function TripWizard() {
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: '#F8F9FA' }}
+      style={{ flex: 1, backgroundColor: WEB_THEME.page }}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
@@ -1736,10 +1709,10 @@ export default function TripWizard() {
               className="flex-row items-center gap-1"
               style={{ cursor: 'pointer' as any }}
             >
-              <ArrowLeft size={14} color="#0f4c5c" />
+              <ArrowLeft size={14} color={WEB_THEME.primary} />
               <Text
                 className="text-xs font-bold"
-                style={{ color: '#0f4c5c' }}
+                style={{ color: WEB_THEME.primary }}
               >
                 Quay lại
               </Text>
@@ -1753,7 +1726,7 @@ export default function TripWizard() {
                   style={{
                     width: 32,
                     backgroundColor: step >= idx
-                      ? '#0f4c5c'
+                      ? WEB_THEME.primary
                       : '#E5EAE7',
                   }}
                 />
@@ -1806,7 +1779,7 @@ export default function TripWizard() {
                 <View className="gap-6">
                   <Text
                     className="font-display font-extrabold text-2xl"
-                    style={{ color: '#0f4c5c' }}
+                    style={{ color: WEB_THEME.primary }}
                   >
                     Thông tin chuyến đi
                   </Text>
@@ -1882,7 +1855,7 @@ export default function TripWizard() {
                 <View className="gap-6">
                   <Text
                     className="font-display font-extrabold text-2xl"
-                    style={{ color: '#0f4c5c' }}
+                    style={{ color: WEB_THEME.primary }}
                   >
                     Ngân sách
                   </Text>
@@ -1907,7 +1880,7 @@ export default function TripWizard() {
                     <View className="p-4 rounded-2xl bg-[#FFFBF0] border border-[#F5D599] flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
                       <View className="w-full sm:flex-1 gap-1">
                         <View className="flex-row items-center gap-1.5">
-                          <Crown size={16} color={BRAND_COLORS.accent} />
+                          <Crown size={16} color={WEB_THEME.accent} />
                           <Text className="text-sm font-extrabold text-[#9A5B00]">
                             🌟 Chế độ Lập kế hoạch Chuyên sâu: Tự tay chọn địa điểm trên Bản đồ & Quản lý ngân sách 🔒
                           </Text>
@@ -1966,13 +1939,13 @@ export default function TripWizard() {
                             className="px-3 py-2 rounded-xl border flex-row items-center gap-1.5 active:opacity-80"
                             style={{
                               backgroundColor: '#F0F9FF',
-                              borderColor: '#0c77b0',
+                              borderColor: WEB_THEME.accent,
                             }}
                           >
-                            <Plus size={13} color="#0c77b0" />
+                            <Plus size={13} color={WEB_THEME.accent} />
                             <Text
                               className="text-xs font-bold"
-                              style={{ color: '#0c77b0' }}
+                              style={{ color: WEB_THEME.accent }}
                             >
                               + Tự thêm điểm
                             </Text>
@@ -1984,7 +1957,7 @@ export default function TripWizard() {
                             disabled={isCreatingDraftGroup}
                             className="px-3.5 py-2 rounded-xl flex-row items-center gap-1.5 shadow-xs active:opacity-90"
                             style={{
-                              backgroundColor: draftTripId ? '#059669' : '#0c77b0',
+                              backgroundColor: draftTripId ? '#059669' : WEB_THEME.accent,
                             }}
                           >
                             {isCreatingDraftGroup ? (
@@ -2019,10 +1992,10 @@ export default function TripWizard() {
                   {useProWorkspace && canAccessWorkspace ? (
                     loadingPregen ? (
                       <View className="py-20 items-center justify-center gap-4 bg-brand-bgAlt/50 rounded-3xl border border-dashed border-brand-line/60">
-                        <ActivityIndicator size="large" color="#0f4c5c" />
+                        <ActivityIndicator size="large" color={WEB_THEME.primary} />
                         <Text
                           className="text-base font-extrabold"
-                          style={{ color: '#0f4c5c' }}
+                          style={{ color: WEB_THEME.primary }}
                         >
                           Gemini đang khảo sát & sinh kho địa điểm thực tế...
                         </Text>
@@ -2036,7 +2009,7 @@ export default function TripWizard() {
                         {/* Header giải thích */}
                         <View className="gap-1.5 p-4 rounded-2xl bg-brand-primary/5 border border-brand-primary/20">
                           <View className="flex-row items-center gap-2">
-                            <Sparkles size={18} color={BRAND_COLORS.primary} />
+                            <Sparkles size={18} color={WEB_THEME.primary} />
                             <Text className="text-base font-extrabold text-brand-text">
                               Gợi ý Địa điểm từ AI cho chuyến đi {destinationCity}
                             </Text>
@@ -2197,7 +2170,7 @@ export default function TripWizard() {
                                         }}
                                         className="px-2.5 py-1.5 rounded-xl bg-brand-primary/10 border border-brand-primary/30 flex-row items-center gap-1"
                                       >
-                                        <Sparkles size={12} color={BRAND_COLORS.primary} />
+                                        <Sparkles size={12} color={WEB_THEME.primary} />
                                         <Text className="text-xs font-bold text-brand-primary">
                                           ⚡ Chọn tất cả ({filteredPoolPlaces.length})
                                         </Text>
@@ -2236,7 +2209,7 @@ export default function TripWizard() {
                                   {filteredPoolPlaces.length === 0 ? (
                                     <View className="py-14 px-6 items-center justify-center bg-white rounded-2xl border border-dashed border-brand-line/60 gap-3 w-full">
                                       <View className="w-12 h-12 rounded-2xl bg-brand-primary/10 items-center justify-center">
-                                        <Sparkles size={24} color={BRAND_COLORS.primary} />
+                                        <Sparkles size={24} color={WEB_THEME.primary} />
                                       </View>
                                       <Text className="text-sm font-extrabold text-brand-text text-center">
                                         Chưa có địa điểm gợi ý nào trong danh sách
@@ -2346,7 +2319,7 @@ export default function TripWizard() {
                                             <Pressable
                                               testID={`btn-toggle-cart-${place.id}`}
                                               style={Platform.OS === 'web' ? {
-                                                backgroundColor: isInCart ? '#059669' : '#0c77b0',
+                                                backgroundColor: isInCart ? '#059669' : WEB_THEME.accent,
                                               } : undefined}
                                               onPress={() => handleAddToCart(place)}
                                               className={`w-full py-2.5 px-3 rounded-xl flex-row items-center justify-center gap-1.5 shadow-sm ${
@@ -2392,7 +2365,7 @@ export default function TripWizard() {
                                 >
                                   <View className="p-3 bg-white border-b border-brand-line/40 flex-row items-center justify-between">
                                     <View className="flex-row items-center gap-2">
-                                      <MapPin size={15} color={BRAND_COLORS.primary} />
+                                      <MapPin size={15} color={WEB_THEME.primary} />
                                       <Text className="text-xs font-extrabold text-brand-text">
                                         Bản đồ Gợi ý ({filteredPoolPlaces.length} điểm)
                                       </Text>
@@ -2435,7 +2408,7 @@ export default function TripWizard() {
                                   ) : (
                                     <View style={{ padding: 16, gap: 12 }}>
                                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, backgroundColor: '#EFF6FF', borderRadius: 12, borderWidth: 1, borderColor: '#BFDBFE' }}>
-                                        <MapPin size={18} color={BRAND_COLORS.primary} />
+                                        <MapPin size={18} color={WEB_THEME.primary} />
                                         <Text style={{ fontSize: 12, color: '#1E40AF', flex: 1, lineHeight: 18 }}>
                                           Chạm vào địa điểm bên dưới để xem vị trí trực tiếp trên ứng dụng bản đồ hoặc mở chỉ dẫn đường.
                                         </Text>
@@ -2493,8 +2466,8 @@ export default function TripWizard() {
                                                     borderRadius: 8,
                                                     alignItems: 'center',
                                                     backgroundColor: Platform.OS === 'web'
-                                                      ? (inCart ? '#10B981' : '#0c77b0')
-                                                      : (inCart ? '#10B981' : isPro ? '#D97706' : BRAND_COLORS.primary),
+                                                      ? (inCart ? '#10B981' : WEB_THEME.accent)
+                                                      : (inCart ? '#10B981' : isPro ? '#D97706' : WEB_THEME.primary),
                                                   }}
                                                 >
                                                   <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
@@ -2535,7 +2508,7 @@ export default function TripWizard() {
 
       {/* Navigation stays outside the scroll area so native taps remain reachable. */}
       {(step < 4 || !useProWorkspace) && (
-        <View style={{ backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: BRAND_COLORS.line, paddingHorizontal: isMobile ? 16 : 24, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 14) }}>
+        <View style={{ backgroundColor: WEB_THEME.card, borderTopWidth: 1, borderTopColor: BRAND_COLORS.line, paddingHorizontal: isMobile ? 16 : 24, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 14) }}>
           <View style={{ width: '100%', maxWidth: 576, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               {step > 1 ? (
                 <Pressable
@@ -2556,7 +2529,7 @@ export default function TripWizard() {
                   onPress={handleNext}
                   className="flex-row items-center gap-1.5 px-5 py-3 rounded-xl"
                   style={{
-                    backgroundColor: '#0c77b0',
+                    backgroundColor: WEB_THEME.accent,
                     cursor: 'pointer' as any,
                   }}
                 >
@@ -2668,7 +2641,7 @@ export default function TripWizard() {
                     🛒 Giỏ hàng: {cartItems.length} địa điểm
                   </Text>
                   <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: BRAND_COLORS.primary }}>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: WEB_THEME.primary }}>
                       (Xem & Xóa ↑)
                     </Text>
                   </View>
@@ -2726,7 +2699,7 @@ export default function TripWizard() {
                 disabled={cartItems.length === 0}
                 onPress={() => void createTripFromSelectedPlaces()}
                 style={{
-                  backgroundColor: cartItems.length === 0 ? '#CBD5E1' : BRAND_COLORS.primary,
+                  backgroundColor: cartItems.length === 0 ? '#CBD5E1' : WEB_THEME.primary,
                   paddingVertical: 12,
                   paddingHorizontal: 18,
                   borderRadius: 12,
@@ -2776,7 +2749,7 @@ export default function TripWizard() {
           <View
             style={{
               height: '75%',
-              backgroundColor: '#FFFFFF',
+              backgroundColor: WEB_THEME.card,
               borderTopLeftRadius: 24,
               borderTopRightRadius: 24,
               paddingTop: 12,
@@ -2813,7 +2786,7 @@ export default function TripWizard() {
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ShoppingBag size={20} color={BRAND_COLORS.primary} />
+                <ShoppingBag size={20} color={WEB_THEME.primary} />
                 <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A' }}>
                   Giỏ hàng của bạn ({cartItems.length} địa điểm)
                 </Text>
@@ -2877,7 +2850,7 @@ export default function TripWizard() {
                           justifyContent: 'center',
                         }}
                       >
-                        <MapPin size={24} color={BRAND_COLORS.primary} />
+                        <MapPin size={24} color={WEB_THEME.primary} />
                       </View>
                     )}
 
@@ -2891,7 +2864,7 @@ export default function TripWizard() {
                           📍 {place.address}
                         </Text>
                       ) : null}
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: BRAND_COLORS.primary, marginTop: 4 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: WEB_THEME.primary, marginTop: 4 }}>
                         💰 {itemTotalCost == null ? formatPlacePrice(place) : formatPlaceCost(itemTotalCost)}
                         {isHotel && nights > 1 ? ` (${nights} đêm)` : ''}
                       </Text>
@@ -2941,7 +2914,7 @@ export default function TripWizard() {
                 <Text style={{ fontSize: 13, color: '#64748B', fontWeight: '600' }}>
                   Tổng dự tính giỏ hàng:
                 </Text>
-                <Text style={{ fontSize: 15, fontWeight: '800', color: BRAND_COLORS.primary }}>
+                <Text style={{ fontSize: 15, fontWeight: '800', color: WEB_THEME.primary }}>
                   {new Intl.NumberFormat('vi-VN').format(currentCartTotal)} đ
                 </Text>
               </View>
@@ -2976,7 +2949,7 @@ export default function TripWizard() {
                       void createTripFromSelectedPlaces();
                     }}
                     style={{
-                      backgroundColor: BRAND_COLORS.primary,
+                      backgroundColor: WEB_THEME.primary,
                       paddingVertical: 13,
                       paddingHorizontal: 16,
                       borderRadius: 14,
@@ -3025,11 +2998,11 @@ export default function TripWizard() {
         onRequestClose={() => setShowGroupModal(false)}
       >
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ width: '100%', maxWidth: 500, backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24, gap: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 10 }}>
+          <View style={{ width: '100%', maxWidth: 500, backgroundColor: WEB_THEME.card, borderRadius: 24, padding: 24, gap: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 10 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: 'rgba(15, 76, 92,0.12)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Users size={20} color={BRAND_COLORS.primary} />
+                  <Users size={20} color={WEB_THEME.primary} />
                 </View>
                 <View>
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
@@ -3054,7 +3027,7 @@ export default function TripWizard() {
               </Text>
               {draftShareToken ? (
                 <>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFFFFF', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: '#E5DFD3' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: WEB_THEME.card, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: '#E5DFD3' }}>
                     <LinkIcon size={14} color="#6E7B70" />
                     <Text testID="draft-invite-link" numberOfLines={1} style={{ flex: 1, fontSize: 12, color: '#1B2420' }}>
                       {`${getBaseUrl()}/chuyen-di/moi?draft_id=${draftTripId}&token=${draftShareToken}`}
@@ -3072,7 +3045,7 @@ export default function TripWizard() {
                         }
                       } catch (e) {}
                     }}
-                    style={{ paddingVertical: 11, backgroundColor: copiedLink ? '#059669' : BRAND_COLORS.primary, borderRadius: 12, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 }}
+                    style={{ paddingVertical: 11, backgroundColor: copiedLink ? '#059669' : WEB_THEME.primary, borderRadius: 12, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 }}
                   >
                     {copiedLink ? <Check size={15} color="#FFFFFF" /> : <Copy size={15} color="#FFFFFF" />}
                     <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
@@ -3082,7 +3055,7 @@ export default function TripWizard() {
                 </>
               ) : isCreatingInvite ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 10 }}>
-                  <ActivityIndicator size="small" color={BRAND_COLORS.primary} />
+                  <ActivityIndicator size="small" color={WEB_THEME.primary} />
                   <Text style={{ fontSize: 12, color: '#6E7B70' }}>Đang tạo link mời...</Text>
                 </View>
               ) : (
@@ -3094,7 +3067,7 @@ export default function TripWizard() {
                     <Pressable
                       testID="btn-retry-draft-invite"
                       onPress={() => createDraftInvite(draftTripId)}
-                      style={{ paddingVertical: 11, backgroundColor: BRAND_COLORS.primary, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ paddingVertical: 11, backgroundColor: WEB_THEME.primary, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}
                     >
                       <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>Thử lại tạo link mời</Text>
                     </Pressable>
@@ -3147,11 +3120,11 @@ export default function TripWizard() {
         onRequestClose={() => setShowCustomPlaceModal(false)}
       >
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ width: '100%', maxWidth: 460, backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24, gap: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 10 }}>
+          <View style={{ width: '100%', maxWidth: 460, backgroundColor: WEB_THEME.card, borderRadius: 24, padding: 24, gap: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 10 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: 'rgba(226,112,58,0.12)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Plus size={20} color={BRAND_COLORS.accent} />
+                  <Plus size={20} color={WEB_THEME.accent} />
                 </View>
                 <View>
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
@@ -3192,7 +3165,7 @@ export default function TripWizard() {
                   <Pressable
                     onPress={() => handleResolveGmaps()}
                     disabled={isResolvingGmaps || !customPlaceGmapsUrl.trim()}
-                    style={{ backgroundColor: BRAND_COLORS.primary, paddingHorizontal: 12, borderRadius: 12, justifyContent: 'center', alignItems: 'center', opacity: (isResolvingGmaps || !customPlaceGmapsUrl.trim()) ? 0.6 : 1 }}
+                    style={{ backgroundColor: WEB_THEME.primary, paddingHorizontal: 12, borderRadius: 12, justifyContent: 'center', alignItems: 'center', opacity: (isResolvingGmaps || !customPlaceGmapsUrl.trim()) ? 0.6 : 1 }}
                   >
                     <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
                       {isResolvingGmaps ? 'Đang đọc...' : '⚡ Lấy vị trí'}
@@ -3234,9 +3207,9 @@ export default function TripWizard() {
                         paddingHorizontal: 10,
                         paddingVertical: 6,
                         borderRadius: 10,
-                        backgroundColor: customPlaceCategory === cat.id ? BRAND_COLORS.primary : '#F7F4EA',
+                        backgroundColor: customPlaceCategory === cat.id ? WEB_THEME.primary : '#F7F4EA',
                         borderWidth: 1,
-                        borderColor: customPlaceCategory === cat.id ? BRAND_COLORS.primary : '#E5DFD3',
+                        borderColor: customPlaceCategory === cat.id ? WEB_THEME.primary : '#E5DFD3',
                       }}
                     >
                       <Text style={{ fontSize: 11, fontWeight: '700', color: customPlaceCategory === cat.id ? '#FFFFFF' : '#3F4F45' }}>
@@ -3288,7 +3261,7 @@ export default function TripWizard() {
                   borderRadius: 12,
                   backgroundColor: !customPlaceTitle.trim()
                     ? '#D1D5DB'
-                    : '#0c77b0',
+                    : WEB_THEME.accent,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}

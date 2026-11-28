@@ -41,6 +41,7 @@ import {
 } from '../../../constants';
 import {
   VALID_TRIP_TRANSITIONS,
+  buildTripChatBudget,
   calculateActualExpenses,
   normalizeExpenseCategory,
   sanitizeBudgetBreakdown,
@@ -362,6 +363,20 @@ describe('Trip & Quota Business Rules', () => {
     assert.equal(actual.attraction, 900000);
     assert.equal(actual.other, 150000);
     assert.equal(actual.total, 250000 + 45000 + 1200000 + 900000 + 150000);
+  });
+
+  it('calculates chat spending from expense logs even when itinerary estimates are missing', () => {
+    const result = buildTripChatBudget(3000000, {
+      expense_logs: [{ amount: 1500000, category: 'attraction', day_number: 1 }, { amount: 2000000, category: 'dining', day_number: 2 }],
+    }, [{ estimated_cost: null }, { estimated_cost: 0 }]);
+
+    assert.equal(result.actualSpent, 3500000);
+    assert.equal(result.remainingAfterActual, -500000);
+    assert.equal(result.knownEstimate, 0);
+    assert.equal(result.missingEstimates, 1);
+    assert.equal(result.actualByCategory.attraction, 1500000);
+    assert.deepEqual(result.actualByDay, { 1: 1500000, 2: 2000000 });
+    assert.equal(buildTripChatBudget(undefined, undefined).remainingAfterActual, null);
   });
 
   it('DEV-BE: should format budget_breakdown according to required schema specification', () => {

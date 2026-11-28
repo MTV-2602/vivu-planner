@@ -11,6 +11,7 @@ export interface PricingPlan {
   sort_order?: number;
   is_active?: boolean;
   is_unlimited?: boolean;
+  family_member_limit?: number;
   features?: string[];
   icon?: string;
   badge?: string;
@@ -38,6 +39,12 @@ export interface PaymentStatus {
   premiumUntil?: string | null;
   remainingDays?: number | null;
   hasActiveMonthly?: boolean;
+}
+
+export const DEFAULT_FAMILY_MEMBER_LIMIT = 3;
+
+export function describeFamilyMemberLimit(limit = DEFAULT_FAMILY_MEMBER_LIMIT): string {
+  return limit === 0 ? 'Chỉ chủ nhóm' : `Chủ nhóm và tối đa ${limit} thành viên`;
 }
 
 /**
@@ -92,6 +99,7 @@ export function normalizePlans(raw: any): PricingPlan[] {
         sort_order,
         is_active,
         is_unlimited: item.is_unlimited === true,
+        family_member_limit: item.family_member_limit ?? undefined,
         features,
         icon: item.icon,
         badge: item.badge,
@@ -112,8 +120,11 @@ export function normalizePlans(raw: any): PricingPlan[] {
  * duration_days === 0 => `${N} lượt • Không thời hạn`
  * duration_days > 0 => `${N} lượt • ${D} ngày`
  */
-export function describePlan(plan: { quota_total_grant?: number; duration_days?: number; is_unlimited?: boolean }): string {
-  if (plan.is_unlimited) return 'Pro không giới hạn • ' + (plan.duration_days === 365 ? '1 năm' : (plan.duration_days ?? 365) + ' ngày');
+export function describePlan(plan: Partial<Pick<PricingPlan, 'is_unlimited' | 'family_member_limit' | 'quota_total_grant' | 'duration_days'>>): string {
+  if (plan.is_unlimited) {
+    const term = plan.duration_days === 365 ? '1 năm' : `${plan.duration_days ?? 365} ngày`;
+    return `Pro không giới hạn • ${term} • ${describeFamilyMemberLimit(plan.family_member_limit)}`;
+  }
   const quota = plan.quota_total_grant ?? 1;
   const days = plan.duration_days ?? 0;
   if (days <= 0) {
@@ -142,7 +153,7 @@ export function getPlanBadge(plan: { quota_total_grant?: number; duration_days?:
  */
 export function getPlanDescription(plan: PricingPlan): string {
   if (plan.description && plan.description.trim()) {
-    return plan.description.trim();
+    return plan.is_unlimited ? `${plan.description.trim()} · ${describeFamilyMemberLimit(plan.family_member_limit)}` : plan.description.trim();
   }
   return describePlan(plan);
 }

@@ -47,6 +47,7 @@ export interface PricingPlanItem {
   sort_order: number;
   is_active: boolean;
   is_unlimited?: boolean;
+  family_member_limit?: number;
   features?: string[];
 }
 
@@ -72,6 +73,7 @@ export async function loadPlansFromDb(): Promise<PricingPlanItem[]> {
         sort_order: Number(p.sort_order ?? idx),
         is_active: p.is_active !== false,
         is_unlimited: p.is_unlimited === true,
+        ...(p.is_unlimited === true ? { family_member_limit: p.family_member_limit ?? 3 } : {}),
         features: Array.isArray(p.features) ? p.features : undefined,
       }));
       return cachedPlans;
@@ -776,9 +778,11 @@ router.post('/pro-family/recover', requireAuth, async (req, res) => {
 });
 
 router.post('/pro-family', requireAuth, async (req, res) => {
-  const { action, email, seatId, code } = req.body || {};
+  const { action, email, seatId, code, replacePersonal } = req.body || {};
   const seatActions = ['accept', 'decline', 'remove'];
   if (![...seatActions, 'invite', 'leave', 'join_code'].includes(action)
+    || (replacePersonal !== undefined && (typeof replacePersonal !== 'boolean'
+      || (replacePersonal && action !== 'accept' && action !== 'join_code')))
     || (action === 'invite' && email != null && (typeof email !== 'string' || email.length > 254))
     || (action === 'join_code' && (typeof code !== 'string' || !/^GD-[0-9A-F]{16}$/i.test(code.trim())))
     || (seatActions.includes(action) && (typeof seatId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(seatId)))) {
@@ -788,7 +792,7 @@ router.post('/pro-family', requireAuth, async (req, res) => {
   const { error } = await supabaseAdmin.rpc('change_annual_pro_family', {
     p_user_id: req.user!.id,
     p_email: req.user!.email ?? '',
-    p_action: action,
+    p_action: replacePersonal ? action + '_replace_personal' : action,
     p_target_email: action === 'invite' ? email ?? null : action === 'join_code' ? code.trim() : null,
     p_seat_id: seatActions.includes(action) ? seatId : null,
   });
@@ -796,9 +800,9 @@ router.post('/pro-family', requireAuth, async (req, res) => {
     const errors: Record<string, string> = {
       FAMILY_OWNER_REQUIRED: 'Chỉ chủ gói còn hạn mới được mời thành viên.',
       INVALID_INVITE_EMAIL: 'Nhập email hợp lệ của người bạn muốn mời.',
-      FAMILY_FULL: 'Nhóm đã có đủ 3 chỗ dành cho thành viên.',
+      FAMILY_FULL: 'Nhóm đã dùng hết số chỗ dành cho thành viên của gói.',
       FAMILY_CHECKOUT_PENDING: 'Bạn có đơn Pro đang chờ thanh toán. Hãy hủy đơn trước khi tham gia nhóm.',
-      INDIVIDUAL_PRO_ACTIVE: 'Tài khoản còn quyền Pro cá nhân. Bạn có thể dùng hết quyền đó hoặc tự mua gói Gia Đình.',
+      INDIVIDUAL_PRO_ACTIVE: 'Tài khoản còn lượt Pro cá nhân. Xác nhận hủy gói cá nhân để tham gia nhóm.',
       ALREADY_IN_FAMILY: 'Bạn đã có gói năm hoặc đang thuộc một nhóm Pro khác.',
       INVITATION_UNAVAILABLE: 'Lời mời đã hết hạn hoặc không dành cho tài khoản này.',
     };

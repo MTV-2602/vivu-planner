@@ -1,23 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Users, X } from 'lucide-react-native';
 import { APP_ROUTES, BRAND_COLORS, getSiteOrigin } from '../constants';
 import { PAYMENT_STATUS_QUERY_KEY } from '../hooks/usePaymentStatus';
 import { api } from '../lib/api';
 import { parseErrorMessage } from '../lib/error';
+import { DEFAULT_FAMILY_MEMBER_LIMIT } from '../lib/plans';
 
 type Family = {
   role: 'owner' | 'member' | null;
   expiresAt: string | null;
   ownerName?: string | null;
   planId?: string | null;
+  memberLimit?: number | null;
   hasIndividualPro?: boolean;
   needsActivation?: boolean;
   seats: { id: string; email: string | null; code?: string | null; accepted: boolean }[];
   invitations: { id: string; ownerName?: string; expiresAt: string }[];
 };
-type FamilyAction = { action: 'invite' | 'remove' | 'accept' | 'decline' | 'leave' | 'join_code'; email?: string; seatId?: string; code?: string };
+type FamilyAction = { action: 'invite' | 'remove' | 'accept' | 'decline' | 'leave' | 'join_code'; email?: string; seatId?: string; code?: string; replacePersonal?: boolean };
+type JoinAction = { action: 'accept'; seatId: string } | { action: 'join_code'; code: string };
 
 const dateFormatter = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh' });
 
@@ -27,11 +31,13 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy, inviteCode,
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [code, setCode] = useState('');
-  const [copied, setCopied] = useState('');
+  const [copied, setCopied] = useState<{ invite: string; type: 'code' | 'link' } | null>(null);
+  const [pendingReplacement, setPendingReplacement] = useState<JoinAction | null>(null);
   useEffect(() => {
     if (visible) {
       setCode(inviteCode ?? '');
-      setCopied('');
+      setCopied(null);
+      setPendingReplacement(null);
       setError('');
     }
   }, [visible, inviteCode]);
@@ -59,6 +65,7 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy, inviteCode,
     onSuccess: async (_response, input) => {
       if (input.action === 'invite') setEmail('');
       if (input.action === 'join_code') setCode('');
+      if (input.action === 'join_code' || input.action === 'accept') setPendingReplacement(null);
       await refreshFamily();
     },
     onError: (cause) => setError(parseErrorMessage(cause, 'Không lưu được thay đổi.')),
@@ -68,16 +75,22 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy, inviteCode,
     change.mutate(input);
   };
   const family = state.data;
+  const join = (input: JoinAction) => {
+    if (family?.hasIndividualPro) {
+      setError('');
+      setPendingReplacement(input);
+    } else apply(input);
+  };
+  const memberLimit = family?.memberLimit ?? DEFAULT_FAMILY_MEMBER_LIMIT;
   const hasActiveFamily = Boolean(family?.expiresAt && Date.parse(family.expiresAt) > Date.now());
   const cleanedCode = code.toUpperCase().match(/GD-[A-F0-9]{16}/)?.[0];
-  const copyInvite = async (invite: string) => {
-    const link = getSiteOrigin() + APP_ROUTES.TRIPS + '?family_code=' + encodeURIComponent(invite);
+  const copyInvite = async (invite: string, type: 'code' | 'link') => {
+    const value = type === 'code' ? invite : getSiteOrigin() + APP_ROUTES.TRIPS + '?family_code=' + encodeURIComponent(invite);
+    setError('');
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(link);
-        setCopied(invite);
-      } else await Share.share({ message: link });
-    } catch { setError('Không sao chép được link. Bạn có thể chia sẻ mã hiển thị trên màn hình.'); }
+      if (!await Clipboard.setStringAsync(value)) throw new Error('Clipboard unavailable');
+      setCopied({ invite, type });
+    } catch { setError('Chưa sao chép được. Bạn có thể bôi đen mã mời để sao chép thủ công.'); }
   };
 
   return (
@@ -112,20 +125,29 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy, inviteCode,
             {family?.role === 'owner' && (
               <>
                 <FamilyButton label="Gia hạn gói Gia Đình" onPress={() => onBuy(family.planId ?? undefined)} />
-                <Text className="text-sm font-bold text-brand-text">Thành viên ({1 + family.seats.length}/4 gồm chủ nhóm)</Text>
+                <Text className="text-sm font-bold text-brand-text">Chỗ đã dùng ({1 + family.seats.length}/{1 + memberLimit} gồm chủ nhóm và lời mời)</Text>
+                {hasActiveFamily && family.seats.length > memberLimit && (
+                  <Text className="text-sm text-brand-textSoft">Số chỗ đã dùng vượt giới hạn mới. Gỡ thành viên hoặc hủy lời mời để mời thêm.</Text>
+                )}
                 {family.seats.map((seat) => (
                   <View key={seat.id} className="flex-row justify-between items-center gap-3 rounded-lg bg-brand-bg p-3">
                     <View className="flex-1">
                       <Text className="text-sm font-semibold text-brand-text">{seat.email || 'Lời mời qua mã'}</Text>
                       <Text className="text-xs text-brand-textSoft">{seat.accepted ? 'Đã tham gia' : 'Chờ xác nhận'}</Text>
-                      {seat.code && <Text selectable className="text-xs font-bold text-brand-primary">{seat.code}</Text>}
-                      {seat.code && <FamilyButton label={copied === seat.code ? 'Đã sao chép link' : 'Sao chép link mời'}
-                        onPress={() => { void copyInvite(seat.code!); }} />}
+                      {seat.code && <>
+                        <Text selectable className="text-xs font-bold text-brand-primary">{seat.code}</Text>
+                        <View className="mt-1 flex-row flex-wrap gap-2">
+                          <FamilyButton label={copied?.invite === seat.code && copied?.type === 'code' ? 'Đã sao chép mã' : 'Sao chép mã'}
+                            onPress={() => { void copyInvite(seat.code!, 'code'); }} />
+                          <FamilyButton label={copied?.invite === seat.code && copied?.type === 'link' ? 'Đã sao chép link' : 'Sao chép link mời'}
+                            onPress={() => { void copyInvite(seat.code!, 'link'); }} />
+                        </View>
+                      </>}
                     </View>
                     <FamilyButton label={seat.accepted ? 'Gỡ' : 'Hủy mời'} disabled={change.isPending} onPress={() => apply({ action: 'remove', seatId: seat.id })} />
                   </View>
                 ))}
-                {hasActiveFamily && family.seats.length < 3 && (
+                {hasActiveFamily && family.seats.length < memberLimit && (
                   <View className="gap-2">
                     <TextInput value={email} onChangeText={setEmail} placeholder="Email người nhận (tùy chọn)" accessibilityLabel="Email người nhận (tùy chọn)"
                       autoCapitalize="none" keyboardType="email-address" maxLength={254}
@@ -146,25 +168,34 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy, inviteCode,
               <View key={invitation.id} className="rounded-xl bg-brand-bg p-3 gap-2">
                 <Text className="text-sm font-bold text-brand-text">{invitation.ownerName || 'Chủ gói'} đã mời bạn vào nhóm Pro</Text>
                 <View className="flex-row flex-wrap gap-2">
-                  <FamilyButton label="Chấp nhận" disabled={change.isPending || hasActiveFamily || family.hasIndividualPro} onPress={() => apply({ action: 'accept', seatId: invitation.id })} />
+                  <FamilyButton label={family.hasIndividualPro ? 'Hủy Pro và tham gia' : 'Chấp nhận'} disabled={change.isPending || hasActiveFamily}
+                    onPress={() => join({ action: 'accept', seatId: invitation.id })} />
                   <FamilyButton label="Từ chối" disabled={change.isPending} onPress={() => apply({ action: 'decline', seatId: invitation.id })} />
                 </View>
               </View>
             ))}
             {family && !hasActiveFamily && (
               <>
-                {family.hasIndividualPro ? (
-                  <Text className="text-sm text-brand-textSoft">Tài khoản còn quyền Pro cá nhân. Sau khi dùng hết, bạn có thể tham gia nhóm khác. Bạn cũng có thể mua gói Gia Đình để thay thế gói cá nhân.</Text>
-                ) : (
-                  <View className="gap-2">
-                    <TextInput value={code} onChangeText={setCode} placeholder="Nhập mã hoặc dán link mời" accessibilityLabel="Mã mời Gia Đình"
-                      autoCapitalize="none" maxLength={260} className="rounded-xl border border-brand-line px-3 py-2 text-sm text-brand-text" />
-                    <FamilyButton label="Tham gia nhóm" disabled={change.isPending || !cleanedCode}
-                      onPress={() => apply({ action: 'join_code', code: cleanedCode })} />
-                  </View>
-                )}
+                <View className="gap-2">
+                  <TextInput value={code} onChangeText={value => { setCode(value); setPendingReplacement(null); }}
+                    placeholder="Nhập mã hoặc dán link mời" accessibilityLabel="Mã mời Gia Đình"
+                    autoCapitalize="none" maxLength={260} className="rounded-xl border border-brand-line px-3 py-2 text-sm text-brand-text" />
+                  <FamilyButton label={family.hasIndividualPro ? 'Hủy Pro và tham gia' : 'Tham gia nhóm'} disabled={change.isPending || !cleanedCode}
+                    onPress={() => { if (cleanedCode) join({ action: 'join_code', code: cleanedCode }); }} />
+                </View>
                 {!family.role && <FamilyButton label="Mua gói Gia Đình" onPress={() => onBuy()} />}
               </>
+            )}
+            {pendingReplacement && (
+              <View className="gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+                <Text className="text-sm font-bold text-brand-text">Xác nhận thay thế gói Pro cá nhân</Text>
+                <Text className="text-sm text-brand-textSoft">Khi vào nhóm thành công, gói Pro cá nhân và các lượt còn lại sẽ bị hủy. Hệ thống sẽ giữ gói hiện tại nếu lời mời không hợp lệ.</Text>
+                <View className="flex-row flex-wrap gap-2">
+                  <FamilyButton label="Xác nhận hủy Pro và tham gia" disabled={change.isPending}
+                    onPress={() => apply({ ...pendingReplacement, replacePersonal: true })} />
+                  <FamilyButton label="Giữ gói Pro" disabled={change.isPending} onPress={() => setPendingReplacement(null)} />
+                </View>
+              </View>
             )}
             {!!error && <Text accessibilityRole="alert" className="text-sm text-brand-danger">{error}</Text>}
           </ScrollView>

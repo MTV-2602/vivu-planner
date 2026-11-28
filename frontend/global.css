@@ -1,3 +1,21 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --vivu-primary: 15 76 92;
+  --vivu-primary-strong: 9 52 63;
+  --vivu-accent: 12 119 176;
+  --vivu-accent-strong: 9 94 140;
+  --vivu-background-dark: 15 76 92;
+  --vivu-page: 248 249 250;
+  --vivu-card: 255 255 255;
+  --vivu-background: 251 245 234;
+  --vivu-background-alt: 243 236 220;
+  --vivu-color-primary: rgb(var(--vivu-primary));
+  --vivu-color-primary-strong: rgb(var(--vivu-primary-strong));
+  --vivu-color-accent: rgb(var(--vivu-accent));
+  --vivu-color-accent-strong: rgb(var(--vivu-accent-strong));
+  --vivu-color-page: rgb(var(--vivu-page));
+  --vivu-color-card: rgb(var(--vivu-card));
+}

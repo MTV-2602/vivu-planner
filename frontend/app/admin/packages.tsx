@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import { BRAND_COLORS } from '../../constants';
-import { describePlan, formatVND, getPlanOriginalPrice } from '../../lib/plans';
+import { DEFAULT_FAMILY_MEMBER_LIMIT, describePlan, formatVND, getPlanOriginalPrice } from '../../lib/plans';
 import {
   PageHeader,
   Card,
@@ -45,6 +45,7 @@ interface PlanFormData {
   amount: string;
   saleAmount: string;
   quota_total_grant: string;
+  family_member_limit: string;
   duration_days: string;
   sort_order: string;
   description: string;
@@ -56,6 +57,7 @@ const INITIAL_FORM: PlanFormData = {
   amount: '29000',
   saleAmount: '',
   quota_total_grant: '3',
+  family_member_limit: String(DEFAULT_FAMILY_MEMBER_LIMIT),
   duration_days: '0',
   sort_order: '0',
   description: '',
@@ -107,6 +109,7 @@ export default function AdminPackagesPage() {
       amount: String(plan.original_amount ?? plan.amount),
       saleAmount: plan.original_amount ? String(plan.amount) : '',
       quota_total_grant: String(plan.quota_total_grant),
+      family_member_limit: String(plan.family_member_limit ?? DEFAULT_FAMILY_MEMBER_LIMIT),
       duration_days: String(plan.duration_days),
       sort_order: String(plan.sort_order ?? 0),
       description: plan.description || '',
@@ -172,6 +175,10 @@ export default function AdminPackagesPage() {
     if (packageType !== 'family' && (!Number.isInteger(quotaNum) || quotaNum < 1)) {
       errors.quota_total_grant = 'Số lượt cấp phải là số nguyên tối thiểu là 1';
     }
+    const memberLimit = Number(formData.family_member_limit);
+    if (packageType === 'family' && (!formData.family_member_limit || !Number.isInteger(memberLimit) || memberLimit < 0 || memberLimit > 2147483647)) {
+      errors.family_member_limit = 'Nhập số thành viên được mời là số nguyên không âm.';
+    }
 
     if (packageType !== 'per_turn') {
       const durationNum = Number(formData.duration_days);
@@ -200,6 +207,7 @@ export default function AdminPackagesPage() {
       features: plans?.find(plan => plan.id === formData.id)?.features,
       quota_total_grant: packageType === 'family' ? 0 : Number(formData.quota_total_grant),
       is_unlimited: packageType === 'family',
+      family_member_limit: packageType === 'family' ? Number(formData.family_member_limit) : undefined,
       duration_days: packageType === 'per_turn' ? 0 : Number(formData.duration_days),
       sort_order: Number(formData.sort_order),
       description: formData.description.trim(),
@@ -274,6 +282,7 @@ export default function AdminPackagesPage() {
     quota_total_grant: previewQuota,
     duration_days: previewDays,
     is_unlimited: packageType === 'family',
+    family_member_limit: formData.family_member_limit ? Number(formData.family_member_limit) : undefined,
   });
 
   return (
@@ -451,7 +460,7 @@ export default function AdminPackagesPage() {
 
           {/* Lựa chọn loại gói cước */}
           {formData.id ? (
-            <Text className="text-sm text-brand-textSoft">{packageType === 'family' ? 'Gia Đình · Pro không giới hạn cho chủ nhóm và tối đa 3 thành viên' : packageType === 'duration' ? 'Pro theo thời hạn' : 'Pro theo lượt'}</Text>
+            <Text className="text-sm text-brand-textSoft">{packageType === 'family' ? 'Gia Đình · Pro không giới hạn' : packageType === 'duration' ? 'Pro theo thời hạn' : 'Pro theo lượt'}</Text>
           ) : (
             <Field label="Loại gói cước" required hint="Chọn quy cách tính hạn cho gói">
               <View className="flex-row gap-2">
@@ -545,7 +554,14 @@ export default function AdminPackagesPage() {
                 placeholder="1"
               />
             </Field>
-            {packageType !== 'family' && (
+            {packageType === 'family' ? (
+              <Field label="Số thành viên được mời" error={formErrors.family_member_limit} required
+                hint="Chưa tính chủ nhóm. Áp dụng cho đơn tạo sau khi lưu.">
+                <Input keyboardType="numeric" accessibilityLabel="Số thành viên được mời" maxLength={10}
+                  value={formData.family_member_limit}
+                  onChangeText={text => setFormData(prev => ({ ...prev, family_member_limit: text.replace(/\D/g, '') }))} />
+              </Field>
+            ) : (
               <Field label="Số lượt Pro cấp" error={formErrors.quota_total_grant} required hint="Tối thiểu 1 lượt">
                 <Input
                   keyboardType="numeric"
