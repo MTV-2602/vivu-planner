@@ -8,6 +8,7 @@ import {
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
+import { webThemeColor } from '../lib/webAppearance';
 import { DESTINATION_PLACES } from '../constants/destinations';
 import { useRealtimeChannel } from '../lib/realtime';
 import { useAuth } from '../hooks/useAuth';
@@ -15,7 +16,7 @@ import { normalizePlans, describePlan, getPlanBadge, getPlanDescription, formatV
 import Reveal from '../components/Reveal';
 import LocalizedBentoGrid from '../components/LocalizedBentoGrid';
 import TripWorkspaceSplitView from '../components/TripWorkspaceSplitView';
-import { BRAND_COLORS, APP_ROUTES } from '../constants';
+import { APP_ROUTES } from '../constants';
 
 const isWeb = Platform.OS === 'web';
 
@@ -29,9 +30,9 @@ const F = {
 };
 
 const STEPS = [
-  { num: '01', icon: <MapPin size={20} color={BRAND_COLORS.primary} />, title: 'Chọn điểm đến', desc: 'Chọn điểm đến và địa điểm khởi hành phù hợp cho chuyến đi.' },
-  { num: '02', icon: <CalendarDays size={20} color={BRAND_COLORS.primary} />, title: 'Ngày đi & Người đi', desc: 'Xác định ngày xuất phát, số ngày, số lượng và loại người đi cùng.' },
-  { num: '03', icon: <Wallet size={20} color={BRAND_COLORS.primary} />, title: 'Ngân sách', desc: 'Xác định ngân sách phù hợp cho chuyến đi.' },
+  { num: '01', Icon: MapPin, title: 'Chọn điểm đến', desc: 'Chọn điểm đến và địa điểm khởi hành phù hợp cho chuyến đi.' },
+  { num: '02', Icon: CalendarDays, title: 'Ngày đi & Người đi', desc: 'Xác định ngày xuất phát, số ngày, số lượng và loại người đi cùng.' },
+  { num: '03', Icon: Wallet, title: 'Ngân sách', desc: 'Xác định ngân sách phù hợp cho chuyến đi.' },
 ];
 
 const TESTIMONIALS = [
@@ -210,57 +211,62 @@ export default function Landing() {
     });
   };
 
+  const lightPage = webThemeColor('page', '#F4F8FA');
+  const lightCard = webThemeColor('card', '#FFFFFF');
+  const primary = webThemeColor('primary', '#0f4c5c');
+  const darkAccent = webThemeColor('accent-light', '#38BDF8');
+  const buttonColor = webThemeColor('accent', isDarkMode ? '#0369A1' : '#0c77b0');
   const T = {
-    bg: isDarkMode ? '#0A0A0C' : '#F4F8FA',
+    bg: isDarkMode ? '#0A0A0C' : lightPage,
     navBg: isDarkMode
       ? (scrolled ? 'rgba(10, 10, 12, 0.92)' : 'transparent')
-      : (scrolled ? 'rgba(244, 248, 250, 0.95)' : 'transparent'),
-    navBorder: isDarkMode ? 'rgba(255, 255, 255, 0.1)' : '#D4E3E8',
-    logoBg: isDarkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 76, 92, 0.12)',
-    logoBorder: isDarkMode ? 'rgba(255, 255, 255, 0.25)' : 'rgba(15, 76, 92, 0.25)',
-    logoColor: isDarkMode ? '#FFFFFF' : '#0f4c5c',
-    text: isDarkMode ? '#FFFFFF' : '#2D4B54',
+      : (scrolled ? webThemeColor('page', 'rgba(244, 248, 250, 0.95)') : 'transparent'),
+    navBorder: isDarkMode ? 'rgba(255, 255, 255, 0.1)' : webThemeColor('background-alt', '#D4E3E8'),
+    logoBg: isDarkMode ? 'rgba(255, 255, 255, 0.12)' : webThemeColor('background-alt', 'rgba(15, 76, 92, 0.12)'),
+    logoBorder: isDarkMode ? 'rgba(255, 255, 255, 0.25)' : webThemeColor('background-alt', 'rgba(15, 76, 92, 0.25)'),
+    logoColor: isDarkMode ? darkAccent : primary,
+    text: isDarkMode ? '#FFFFFF' : webThemeColor('primary-strong', '#2D4B54'),
     textMuted: isDarkMode ? 'rgba(255, 255, 255, 0.75)' : '#4B6E79',
     textSoft: isDarkMode ? 'rgba(255, 255, 255, 0.55)' : '#769FA9',
-    accent: isDarkMode ? '#38BDF8' : '#0c77b0',
+    accent: isDarkMode ? darkAccent : buttonColor,
     heroBg: isDarkMode
       ? 'linear-gradient(180deg, #1C323D 0%, #0E1B22 40%, #0A0A0C 100%)'
       : 'linear-gradient(180deg, #4A707D 0%, #6F98A5 30%, #A3C4CE 65%, #F0F6F8 100%)',
     heroBgFallback: isDarkMode ? '#0E1B22' : '#6F98A5',
     heroTitle: '#FFFFFF',
-    cardBg: isDarkMode ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
-    cardBorder: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#D4E3E8',
+    cardBg: isDarkMode ? 'rgba(255, 255, 255, 0.03)' : lightCard,
+    cardBorder: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : webThemeColor('background-alt', '#D4E3E8'),
     cardShadow: isDarkMode ? 'rgba(0,0,0,0.4)' : 'rgba(74, 112, 125, 0.08)',
     badgeBg: isDarkMode ? 'rgba(0, 0, 0, 0.35)' : 'rgba(255, 255, 255, 0.25)',
     badgeBorder: isDarkMode ? 'rgba(255, 255, 255, 0.25)' : 'rgba(255, 255, 255, 0.4)',
     badgeText: '#FFFFFF',
-    chipBg: isDarkMode ? 'rgba(255, 255, 255, 0.12)' : '#E6F0F3',
-    chipBorder: isDarkMode ? 'rgba(255, 255, 255, 0.2)' : '#CBE0E6',
+    chipBg: isDarkMode ? 'rgba(255, 255, 255, 0.12)' : webThemeColor('background-alt', '#E6F0F3'),
+    chipBorder: isDarkMode ? 'rgba(255, 255, 255, 0.2)' : webThemeColor('background-alt', '#CBE0E6'),
     chipText: isDarkMode ? '#FFFFFF' : '#2D4B54',
-    heroCtaBg: isDarkMode ? '#38BDF8' : '#0c77b0',
-    heroCtaBorder: isDarkMode ? '#38BDF8' : '#0c77b0',
+    heroCtaBg: buttonColor,
+    heroCtaBorder: buttonColor,
     heroCtaText: '#FFFFFF',
-    mockupBg: isDarkMode ? '#11141A' : '#FFFFFF',
-    mockupBorder: isDarkMode ? '#1D212A' : '#D4E3E8',
-    mockupInnerBg: isDarkMode ? '#160D19' : '#F4F8FA',
-    statsBg: isDarkMode ? 'rgba(255, 255, 255, 0.02)' : '#FFFFFF',
-    statsBorder: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#D4E3E8',
+    mockupBg: isDarkMode ? '#11141A' : lightCard,
+    mockupBorder: isDarkMode ? '#1D212A' : webThemeColor('background-alt', '#D4E3E8'),
+    mockupInnerBg: isDarkMode ? '#160D19' : lightPage,
+    statsBg: isDarkMode ? 'rgba(255, 255, 255, 0.02)' : lightCard,
+    statsBorder: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : webThemeColor('background-alt', '#D4E3E8'),
     howItWorksBg: isDarkMode
       ? 'radial-gradient(ellipse at 15% 10%, rgba(56, 189, 248, 0.1) 0%, #0A0A0C 90%)'
-      : 'linear-gradient(180deg, #F0F6F8 0%, #FFFFFF 100%)',
+      : `linear-gradient(180deg, ${webThemeColor('page', '#F0F6F8')}, ${lightCard})`,
     pricingBg: isDarkMode
       ? 'radial-gradient(ellipse at 50% 20%, rgba(56, 189, 248, 0.09) 0%, #08080A 90%)'
-      : 'linear-gradient(180deg, #F4F8FA 0%, #FFFFFF 100%)',
+      : `linear-gradient(180deg, ${lightPage}, ${lightCard})`,
     testimonialsBg: isDarkMode
       ? 'radial-gradient(ellipse at 50% 80%, rgba(56, 189, 248, 0.16) 0%, #0A0A0C 90%)'
-      : 'linear-gradient(180deg, #FFFFFF 0%, #F4F8FA 100%)',
+      : `linear-gradient(180deg, ${lightCard}, ${lightPage})`,
     ctaBoxBg: isDarkMode
       ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16) 0%, rgba(10, 10, 12, 0.6) 100%)'
-      : 'linear-gradient(135deg, #09343f 0%, #0f4c5c 100%)',
-    ctaBoxBorder: isDarkMode ? 'rgba(56, 189, 248, 0.25)' : '#0f4c5c',
-    ctaButtonBg: isDarkMode ? '#38BDF8' : '#0c77b0',
+      : `linear-gradient(135deg, ${webThemeColor('primary-strong', '#09343f')}, ${primary})`,
+    ctaBoxBorder: isDarkMode ? 'rgba(56, 189, 248, 0.25)' : primary,
+    ctaButtonBg: buttonColor,
     ctaButtonText: '#FFFFFF',
-    footerBg: isDarkMode ? '#050505' : '#09343f',
+    footerBg: isDarkMode ? '#050505' : webThemeColor('primary-strong', '#09343f'),
     footerBorder: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#2D4B54',
     watermarkColor: isDarkMode ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.06)',
   };
@@ -279,7 +285,7 @@ export default function Landing() {
         backgroundColor: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15, 76, 92, 0.1)',
         alignItems: 'center', justifyContent: 'center', flexShrink: 0,
       }}>
-        {step.icon}
+        <step.Icon size={20} color={T.logoColor} />
       </View>
       <View style={{ flex: 1, gap: 5 }}>
         <Text style={{ fontFamily: F.semiBold, fontSize: 10, letterSpacing: 1.2, color: T.textSoft }}>
@@ -406,7 +412,7 @@ export default function Landing() {
               ...(isWeb ? { backdropFilter: 'blur(8px)', cursor: 'pointer', transition: 'all 0.2s ease' } as any : {}),
             }]}
           >
-            {isDarkMode ? <Sun size={18} color="#38BDF8" /> : <Moon size={18} color="#0f4c5c" />}
+            {isDarkMode ? <Sun size={18} color={T.accent} /> : <Moon size={18} color={T.logoColor} />}
           </Pressable>
 
           {isLoggedIn ? (
@@ -492,8 +498,8 @@ export default function Landing() {
               overflow: 'hidden',
             }}
           >
-            {/* Dark Ocean Slate Overlay Gradient */}
             <View
+              testID="landing-hero-overlay"
               pointerEvents="none"
               style={{
                 position: 'absolute',
@@ -503,7 +509,10 @@ export default function Landing() {
                 bottom: 0,
                 backgroundColor: 'rgba(28, 50, 61, 0.75)',
                 ...(isWeb ? {
-                  backgroundImage: 'linear-gradient(180deg, rgba(28, 50, 61, 0.82) 0%, rgba(45, 75, 84, 0.72) 50%, rgba(15, 27, 34, 0.92) 100%)',
+                  backgroundImage: `linear-gradient(180deg,
+                    color-mix(in srgb, ${webThemeColor('primary', '#1c323d')} 82%, transparent) 0%,
+                    color-mix(in srgb, ${webThemeColor('primary', '#2d4b54')} 72%, transparent) 50%,
+                    color-mix(in srgb, ${webThemeColor('primary-strong', '#0f1b22')} 92%, transparent) 100%)`,
                   pointerEvents: 'none',
                 } as any : {}),
               }}
@@ -634,8 +643,8 @@ export default function Landing() {
                         ...(isWeb ? { cursor: 'pointer', transition: 'all 0.2s ease' } as any : {}),
                       }]}
                     >
-                      <CalendarDays size={19} color={BRAND_COLORS.primary} />
-                      <Text style={{ fontFamily: F.bold, fontSize: 16, color: BRAND_COLORS.primary }}>
+                      <CalendarDays size={19} color={primary} />
+                      <Text style={{ fontFamily: F.bold, fontSize: 16, color: primary }}>
                         Lập Lịch Ngay
                       </Text>
                     </Pressable>

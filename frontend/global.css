@@ -12,10 +12,4 @@
   --vivu-card: 255 255 255;
   --vivu-background: 251 245 234;
   --vivu-background-alt: 243 236 220;
-  --vivu-color-primary: rgb(var(--vivu-primary));
-  --vivu-color-primary-strong: rgb(var(--vivu-primary-strong));
-  --vivu-color-accent: rgb(var(--vivu-accent));
-  --vivu-color-accent-strong: rgb(var(--vivu-accent-strong));
-  --vivu-color-page: rgb(var(--vivu-page));
-  --vivu-color-card: rgb(var(--vivu-card));
 }

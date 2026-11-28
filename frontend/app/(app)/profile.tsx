@@ -176,7 +176,7 @@ export default function ProfileScreen() {
   ];
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#FBF5EA' }}>
+    <View style={{ flex: 1, backgroundColor: WEB_THEME.background }}>
       {/* Header Bar */}
       <View
         style={{
