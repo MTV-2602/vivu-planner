@@ -131,12 +131,14 @@ export default function ShareTripPage() {
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <Text style={{ fontSize: 17, fontWeight: '800', color: '#1B3A2D' }}>🗺️ Bản đồ & Lộ trình Google Maps</Text>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, maxWidth: '100%' }}>
               <Pressable
                 onPress={() => setShareMapMode('gmaps')}
                 style={{
                   paddingHorizontal: 12,
                   paddingVertical: 6,
+                  minHeight: 44,
+                  justifyContent: 'center',
                   borderRadius: 8,
                   backgroundColor: shareMapMode === 'gmaps' ? '#1A73E8' : '#F1F3F4',
                 }}
@@ -150,6 +152,8 @@ export default function ShareTripPage() {
                 style={{
                   paddingHorizontal: 12,
                   paddingVertical: 6,
+                  minHeight: 44,
+                  justifyContent: 'center',
                   borderRadius: 8,
                   backgroundColor: shareMapMode === 'overview' ? '#09343f' : '#F1F3F4',
                 }}

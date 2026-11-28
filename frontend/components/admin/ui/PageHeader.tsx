@@ -20,7 +20,7 @@ export default function PageHeader({
     <View
       className={`flex-row items-start md:items-center justify-between flex-wrap gap-4 pb-4 border-b border-brand-line/30 ${className}`}
     >
-      <View className="gap-1 flex-1 min-w-[240px]">
+      <View className="gap-1 grow shrink basis-60 min-w-0">
         <View className="flex-row items-center gap-2.5 flex-wrap">
           <Text className="font-display font-extrabold text-2xl md:text-3xl text-brand-text">
             {title}

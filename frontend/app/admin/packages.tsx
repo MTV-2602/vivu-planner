@@ -463,7 +463,7 @@ export default function AdminPackagesPage() {
             <Text className="text-sm text-brand-textSoft">{packageType === 'family' ? 'Gia Đình · Pro không giới hạn' : packageType === 'duration' ? 'Pro theo thời hạn' : 'Pro theo lượt'}</Text>
           ) : (
             <Field label="Loại gói cước" required hint="Chọn quy cách tính hạn cho gói">
-              <View className="flex-row gap-2">
+              <View className="flex-row flex-wrap gap-2">
                 <Pressable
                   onPress={() => {
                     setPackageType('per_turn');
@@ -474,7 +474,7 @@ export default function AdminPackagesPage() {
                       return next;
                     });
                   }}
-                  className={`flex-1 p-3 rounded-xl border flex-row items-center justify-center gap-2 ${
+                  className={`grow shrink basis-32 min-w-0 p-3 rounded-xl border items-center justify-center ${
                     packageType === 'per_turn'
                       ? 'border-brand-primary bg-brand-primary/10'
                       : 'border-slate-200 bg-white hover:bg-slate-50'
@@ -482,7 +482,7 @@ export default function AdminPackagesPage() {
                   style={{ cursor: 'pointer' as any }}
                 >
                   <Text
-                    className={`text-xs font-bold ${
+                    className={`text-center text-xs font-bold ${
                       packageType === 'per_turn' ? 'text-brand-primary' : 'text-slate-600'
                     }`}
                   >
@@ -498,7 +498,7 @@ export default function AdminPackagesPage() {
                       setFormData((prev) => ({ ...prev, duration_days: '30' }));
                     }
                   }}
-                  className={`flex-1 p-3 rounded-xl border flex-row items-center justify-center gap-2 ${
+                  className={`grow shrink basis-32 min-w-0 p-3 rounded-xl border items-center justify-center ${
                     packageType === 'duration'
                       ? 'border-brand-primary bg-brand-primary/10'
                       : 'border-slate-200 bg-white hover:bg-slate-50'
@@ -506,7 +506,7 @@ export default function AdminPackagesPage() {
                   style={{ cursor: 'pointer' as any }}
                 >
                   <Text
-                    className={`text-xs font-bold ${
+                    className={`text-center text-xs font-bold ${
                       packageType === 'duration' ? 'text-brand-primary' : 'text-slate-600'
                     }`}
                   >
@@ -515,8 +515,8 @@ export default function AdminPackagesPage() {
                 </Pressable>
                 <Pressable accessibilityRole="button"
                   onPress={() => { setPackageType('family'); setFormData(prev => ({ ...prev, duration_days: '365' })); }}
-                  className={'flex-1 p-3 rounded-xl border items-center justify-center ' + (packageType === 'family' ? 'border-brand-primary bg-brand-primary/10' : 'border-slate-200')}>
-                  <Text className="text-xs font-bold text-brand-primary">Gia Đình · Không giới hạn</Text>
+                  className={'grow shrink basis-32 min-w-0 p-3 rounded-xl border items-center justify-center ' + (packageType === 'family' ? 'border-brand-primary bg-brand-primary/10' : 'border-slate-200')}>
+                  <Text className="text-center text-xs font-bold text-brand-primary">Gia Đình · Không giới hạn</Text>
                 </Pressable>
               </View>
             </Field>

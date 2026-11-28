@@ -433,10 +433,10 @@ export default function ProfileScreen() {
             gap: 14,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%' }}>
               <Heart size={18} color={WEB_THEME.accent} />
-              <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
+              <Text style={{ flexShrink: 1, fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                 Sở Thích Du Lịch ({userPrefs.length})
               </Text>
             </View>
@@ -447,6 +447,8 @@ export default function ProfileScreen() {
               style={({ pressed }) => [{
                 paddingHorizontal: 14,
                 paddingVertical: 7,
+                minHeight: 44,
+                justifyContent: 'center',
                 borderRadius: 100,
                 backgroundColor: WEB_THEME.primary,
                 opacity: pressed || savingPrefs ? 0.8 : 1,
@@ -629,10 +631,10 @@ export default function ProfileScreen() {
         {/* TAB 1: Danh Sách Chuyến Đi */}
         {activeTab === 'trips' && (
           <View style={{ marginBottom: 16 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%' }}>
                 <MapPin size={18} color={WEB_THEME.primary} />
-                <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
+                <Text style={{ flexShrink: 1, fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                   Danh Sách Chuyến Đi ({trips.length})
                 </Text>
               </View>
@@ -641,7 +643,7 @@ export default function ProfileScreen() {
                 onPress={() => router.push('/chuyen-di/moi' as any)}
                 style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: WEB_THEME.primary }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44, borderRadius: 100, backgroundColor: WEB_THEME.primary }}>
                   <Sparkles size={13} color="#FFFFFF" />
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 12, color: '#FFFFFF' }}>Tạo Mới</Text>
                 </View>

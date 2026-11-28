@@ -490,13 +490,13 @@ export default function AdminKeysPage() {
             ) : (
               <View className="gap-5 mt-2">
                 <View className="flex-row flex-wrap gap-4">
-                  <View className="flex-1 min-w-[250px]">
+                  <View className="grow shrink basis-[250px] min-w-0">
                     <Field label="AI cho Live Map">
                       <Select value={liveMapProvider} options={[{ value: 'gemini', label: 'Gemini Direct' }, { value: 'custom_openai', label: 'AI Gateway' }]}
                         onChange={value => setLiveMapProvider(value === 'custom_openai' ? 'custom_openai' : 'gemini')} />
                     </Field>
                   </View>
-                  <View className="flex-1 min-w-[250px]">
+                  <View className="grow shrink basis-[250px] min-w-0">
                     <Field label="AI cho chatbot">
                       <Select value={chatbotProvider} options={[{ value: 'gemini', label: 'Gemini Direct' }, { value: 'custom_openai', label: 'AI Gateway' }]}
                         onChange={value => setChatbotProvider(value === 'custom_openai' ? 'custom_openai' : 'gemini')} />
@@ -504,7 +504,7 @@ export default function AdminKeysPage() {
                   </View>
                 </View>
                 <View className="flex-row flex-wrap gap-4">
-                  <View className="flex-1 min-w-[280px]">
+                  <View className="grow shrink basis-[280px] min-w-0">
                     <Field
                       label="Model Name"
                       required
@@ -570,7 +570,7 @@ export default function AdminKeysPage() {
 
                 {/* Max Tokens config */}
                 <View className="flex-row flex-wrap gap-4">
-                  <View className="flex-1 min-w-[240px]">
+                  <View className="grow shrink basis-[240px] min-w-0">
                     <Field
                       label="Max Tokens (Custom OpenAI)"
                       hint="Giới hạn token xuất tối đa (1024 - 65536)"
@@ -584,7 +584,7 @@ export default function AdminKeysPage() {
                     </Field>
                   </View>
 
-                  <View className="flex-1 min-w-[240px]">
+                  <View className="grow shrink basis-[240px] min-w-0">
                     <Field
                       label="Gemini Max Tokens"
                       hint="Giới hạn token xuất cho Google Gemini (1024 - 65536)"
@@ -633,7 +633,7 @@ export default function AdminKeysPage() {
                 )}
 
                 {/* Action Buttons */}
-                <View className="flex-row items-center justify-end gap-3 pt-3 border-t border-brand-line/30">
+                <View className="flex-row flex-wrap items-center justify-end gap-3 pt-3 border-t border-brand-line/30">
                   <Button
                     label="Kiểm tra kết nối (Ping Test)"
                     variant="outline"

@@ -40,8 +40,8 @@ export default function Card({
       style={[{ borderColor: BRAND_COLORS.line }, style]}
     >
       {hasHeader && (
-        <View className="flex-row items-center justify-between pb-3 px-4 pt-4 border-b border-brand-line/20">
-          <View className="flex-row items-center gap-2 flex-1 mr-2">
+        <View className="flex-row flex-wrap items-center justify-between gap-2 pb-3 px-4 pt-4 border-b border-brand-line/20">
+          <View className="flex-row items-center gap-2 grow shrink basis-40 min-w-0">
             {icon && <View className="shrink-0">{icon}</View>}
             <View className="flex-1">
               {title && (
@@ -56,7 +56,7 @@ export default function Card({
               )}
             </View>
           </View>
-          {action && <View className="shrink-0">{action}</View>}
+          {action && <View className="max-w-full">{action}</View>}
         </View>
       )}
       <View className={paddingClass}>{children}</View>

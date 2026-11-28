@@ -3703,14 +3703,16 @@ export default function GoogleCalendarWorkspace({
                   paddingVertical: 10,
                   paddingHorizontal: 14,
                   flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  gap: 8,
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   boxShadow: '0 2px 6px rgba(0,0,0,0.03)' as any,
                 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%' }}>
                   <Text style={{ fontSize: 14 }}>🗺️</Text>
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420', flexShrink: 1 }}>
                     Lịch trình hoàn chỉnh · {events.length} hoạt động
                   </Text>
                   {standbyList.length > 0 && (
@@ -3731,7 +3733,7 @@ export default function GoogleCalendarWorkspace({
                   )}
                 </View>
 
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '100%' }}>
                   <Pressable
                     testID="btn-open-standby-detail"
                     onPress={() => setShowCartInDetail(true)}
@@ -3739,6 +3741,8 @@ export default function GoogleCalendarWorkspace({
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 5,
+                      minHeight: 44,
+                      flexShrink: 1,
                       paddingVertical: 6,
                       paddingHorizontal: 12,
                       borderRadius: 10,
@@ -3749,7 +3753,7 @@ export default function GoogleCalendarWorkspace({
                     }}
                   >
                     <ShoppingBag size={13} color="#1A73E8" />
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#1A73E8' }}>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#1A73E8', flexShrink: 1 }}>
                       {standbyList.length > 0 ? `Xem khay giỏ chờ (${standbyList.length})` : '🔍 Mở khay giỏ hàng'}
                     </Text>
                   </Pressable>

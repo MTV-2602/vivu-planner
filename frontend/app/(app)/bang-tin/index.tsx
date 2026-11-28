@@ -1845,13 +1845,13 @@ export default function CommunityFeedScreen() {
                                         ) : cmt.media_type === 'gif' ? (
                                           <Image
                                             source={{ uri: cmt.media_url }}
-                                            style={{ width: 240, height: 160, borderRadius: 12 }}
+                                            style={{ width: 240, maxWidth: '100%', aspectRatio: 1.5, borderRadius: 12 }}
                                             resizeMode="cover"
                                           />
                                         ) : (
                                           <Image
                                             source={{ uri: cmt.media_url }}
-                                            style={{ width: 280, height: 180, borderRadius: 12 }}
+                                            style={{ width: 280, maxWidth: '100%', aspectRatio: 280 / 180, borderRadius: 12 }}
                                             resizeMode="cover"
                                           />
                                         )}
@@ -1860,7 +1860,7 @@ export default function CommunityFeedScreen() {
                                   </View>
 
                                   {/* Thanh tác vụ dưới bình luận (Thích, Phản hồi, Thời gian, Xóa) */}
-                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4, marginLeft: 10 }}>
+                                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 4, marginTop: 4, marginLeft: 10 }}>
                                     <Pressable
                                       onPress={() => setCommentLikes((prev) => ({ ...prev, [cmt.id]: !prev[cmt.id] }))}
                                       style={{ cursor: 'pointer' as any }}

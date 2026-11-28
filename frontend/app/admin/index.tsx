@@ -116,7 +116,7 @@ export default function AdminOverviewPage() {
         title="Tổng quan hệ thống"
         description="Thống kê hiệu quả doanh thu, người dùng và hoạt động thời gian thực"
         action={
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-2 max-w-full">
             <RangeSelector value={range} onChange={setRange} />
             <Button
               variant="outline"

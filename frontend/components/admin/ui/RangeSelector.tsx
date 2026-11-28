@@ -26,7 +26,7 @@ export default function RangeSelector({
 }: RangeSelectorProps) {
   return (
     <View
-      className={`flex-row p-1 bg-white border border-brand-line/40 rounded-xl self-start ${className}`}
+      className={`flex-row flex-wrap max-w-full p-1 bg-white border border-brand-line/40 rounded-xl self-start ${className}`}
       style={{ opacity: disabled ? 0.6 : 1 }}
     >
       {RANGES.map((r) => {
@@ -36,7 +36,7 @@ export default function RangeSelector({
             key={r.key}
             disabled={disabled}
             onPress={() => onChange(r.key)}
-            className={`px-3 py-1.5 rounded-lg transition-colors ${
+            className={`px-2 sm:px-3 min-h-9 justify-center rounded-lg transition-colors ${
               active ? 'bg-brand-primary' : 'bg-transparent'
             }`}
             style={{

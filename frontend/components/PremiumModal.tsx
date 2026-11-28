@@ -311,6 +311,8 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
   };
 
   const isCurrentPremium = !!statusData?.isPremium;
+  const annualUntil = statusData?.annualUntil;
+  const compact = width < 640;
   const wallet = formatWallet(statusData);
   const monthlyExpiresAt = statusData?.monthlyUntil ?? statusData?.premiumUntil ?? null;
   const monthlyExpired = Boolean(monthlyExpiresAt && new Date(monthlyExpiresAt).getTime() <= Date.now());
@@ -324,7 +326,6 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
           style={(Platform.OS === 'web' ? {
             position: 'fixed' as any,
             top: 0, left: 0, right: 0, bottom: 0,
-            width: '100vw' as any, height: '100vh' as any,
             zIndex: 9999, justifyContent: 'center', alignItems: 'center',
             backgroundColor: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)',
             padding: 16,
@@ -333,7 +334,8 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
             justifyContent: 'center', alignItems: 'center', padding: 16,
           }) as any}
         >
-          <View style={{ backgroundColor: '#fff', borderRadius: 28, padding: 36, alignItems: 'center', width: '100%', maxWidth: 460 }}>
+          <ScrollView style={{ flexGrow: 0, backgroundColor: '#fff', borderRadius: 28, width: '100%', maxWidth: 460 }}
+            contentContainerStyle={{ padding: compact ? 20 : 36, alignItems: 'center' }}>
             <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
               <Text style={{ fontSize: 44 }}>🎉</Text>
             </View>
@@ -353,9 +355,9 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
               }}
               style={{ backgroundColor: BRAND_COLORS.primary, borderRadius: 50, paddingHorizontal: 36, paddingVertical: 14, width: '100%', alignItems: 'center' }}
             >
-              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15 }}>Bắt đầu trải nghiệm ngay ✨</Text>
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15, textAlign: 'center' }}>Bắt đầu trải nghiệm ngay ✨</Text>
             </Pressable>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
     );
@@ -420,7 +422,6 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
         style={(Platform.OS === 'web' ? {
           position: 'fixed' as any,
           top: 0, left: 0, right: 0, bottom: 0,
-          width: '100vw' as any, height: '100vh' as any,
           zIndex: 9999, justifyContent: 'center', alignItems: 'center',
           backgroundColor: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)',
           padding: 16,
@@ -447,12 +448,12 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
           }}
         >
           {/* Header */}
-          <View style={{ backgroundColor: '#1B3A2D', paddingHorizontal: 24, paddingVertical: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(110,231,183,0.2)', alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ backgroundColor: '#1B3A2D', paddingHorizontal: compact ? 14 : 24, paddingVertical: compact ? 10 : 18, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 18, backgroundColor: 'rgba(110,231,183,0.2)', alignItems: 'center', justifyContent: 'center' }}>
                 <Crown size={22} color="#6EE7B7" />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontSize: 18, fontWeight: '800', color: '#ffffff' }}>Gói Dịch Vụ ViVu Pro</Text>
                 <Text style={{ fontSize: 12, color: '#A7F3D0' }}>Nâng tầm trải nghiệm du lịch thông minh</Text>
               </View>
@@ -460,7 +461,8 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
             <Pressable
               onPress={onClose}
               accessibilityLabel="close-modal"
-              style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }}
+              accessibilityRole="button"
+              style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }}
             >
               <X size={18} color="#ffffff" />
             </Pressable>
@@ -471,31 +473,31 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
             <Pressable
               onPress={() => { setActiveTab('upgrade'); setOrderData(null); }}
               style={{
-                flex: 1, paddingVertical: 12, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8,
+                flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 6, paddingVertical: 8, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6,
                 borderBottomWidth: 2, borderBottomColor: activeTab === 'upgrade' ? BRAND_COLORS.primary : 'transparent',
               }}
             >
               <Sparkles size={16} color={activeTab === 'upgrade' ? BRAND_COLORS.primary : '#64748B'} />
-              <Text style={{ fontSize: 13, fontWeight: '700', color: activeTab === 'upgrade' ? BRAND_COLORS.primary : '#64748B' }}>
+              <Text style={{ flexShrink: 1, textAlign: 'center', fontSize: 13, fontWeight: '700', color: activeTab === 'upgrade' ? BRAND_COLORS.primary : '#64748B' }}>
                 Nâng Cấp Gói
               </Text>
             </Pressable>
             <Pressable
               onPress={() => { setActiveTab('history'); setOrderData(null); }}
               style={{
-                flex: 1, paddingVertical: 12, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8,
+                flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 6, paddingVertical: 8, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6,
                 borderBottomWidth: 2, borderBottomColor: activeTab === 'history' ? BRAND_COLORS.primary : 'transparent',
               }}
             >
               <History size={16} color={activeTab === 'history' ? BRAND_COLORS.primary : '#64748B'} />
-              <Text style={{ fontSize: 13, fontWeight: '700', color: activeTab === 'history' ? BRAND_COLORS.primary : '#64748B' }}>
+              <Text style={{ flexShrink: 1, textAlign: 'center', fontSize: 13, fontWeight: '700', color: activeTab === 'history' ? BRAND_COLORS.primary : '#64748B' }}>
                 Lịch Sử Giao Dịch
               </Text>
             </Pressable>
           </View>
 
           {/* Body Content */}
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: width < 640 ? 14 : 24, gap: 18 }}>
+          <ScrollView style={{ flexGrow: 0, minHeight: 0 }} contentContainerStyle={{ padding: compact ? 12 : 24, gap: 16 }}>
             {errorMessage ? (
               <View style={{ backgroundColor: '#FEF2F2', padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#FECACA', flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                 <AlertTriangle size={18} color="#DC2626" />
@@ -506,7 +508,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
             {/* TAB 1: NÂNG CẤP GÓI */}
             {activeTab === 'upgrade' && (
               <>
-                {/* Khối "Ví lượt hiện tại" - Tách bạch rõ ràng 3 ví */}
+                {/* Quyền Pro đang sử dụng */}
                 <View
                   style={{
                     backgroundColor: isCurrentPremium ? '#FEFCE8' : '#F8FAFC',
@@ -517,11 +519,11 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                     gap: 12,
                   }}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8, minWidth: 0 }}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: '100%' }}>
                       {isCurrentPremium ? <Crown size={20} color="#CA8A04" style={{ flexShrink: 0 }} /> : <Sparkles size={20} color="#64748B" style={{ flexShrink: 0 }} />}
-                      <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '800', color: isCurrentPremium ? '#854D0E' : '#334155', flexShrink: 1 }}>
-                        Tài khoản: {statusData?.planName || (isCurrentPremium ? 'Gói Pro' : 'Chưa có gói Pro')}
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: isCurrentPremium ? '#854D0E' : '#334155', flexShrink: 1 }}>
+                        Tài khoản: {statusData?.planName || (annualUntil ? 'Pro Gia Đình' : isCurrentPremium ? 'Gói Pro' : 'Chưa có gói Pro')}
                       </Text>
                     </View>
                     <View style={{ backgroundColor: isCurrentPremium ? '#CA8A04' : '#64748B', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
@@ -531,43 +533,52 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                     </View>
                   </View>
 
-                  {/* 2. Pro không thời hạn */}
-                  <View testID="wallet-pro-permanent" style={{ backgroundColor: '#ECFDF5', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0', gap: 5 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, marginRight: 8 }}>
-                        <Crown size={16} color="#047857" style={{ flexShrink: 0 }} />
-                        <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '800', color: '#065F46', flexShrink: 1 }}>
-                          Pro không thời hạn
-                        </Text>
-                      </View>
-                      <Text style={{ fontSize: 13, fontWeight: '800', color: '#047857', flexShrink: 0 }}>
-                        {wallet.singleCredits} lượt
-                      </Text>
+                  {annualUntil ? (
+                    <View testID="wallet-pro-family" style={{ backgroundColor: '#ECFDF5', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0', gap: 5 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: '#065F46' }}>Lập chuyến Pro không giới hạn</Text>
+                      <Text style={{ fontSize: 12, color: '#047857' }}>Có hiệu lực đến {new Date(annualUntil).toLocaleDateString('vi-VN')}</Text>
                     </View>
-                    <Text style={{ fontSize: 11, color: '#047857', paddingLeft: 22 }}>Không có ngày hết hạn • dùng cho AI Pro và Live Map</Text>
-                  </View>
-                  {/* 3. Pro có hạn */}
-                  <View testID="wallet-pro-timed" style={{ backgroundColor: '#FFFBEB', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', gap: 5 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, marginRight: 8 }}>
-                        <Calendar size={16} color="#B45309" style={{ flexShrink: 0 }} />
-                        <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '800', color: '#92400E', flexShrink: 1 }}>
-                          Pro có hạn
-                        </Text>
+                  ) : (
+                    <>
+                      {/* Pro không thời hạn */}
+                      <View testID="wallet-pro-permanent" style={{ backgroundColor: '#ECFDF5', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0', gap: 5 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, marginRight: 8 }}>
+                            <Crown size={16} color="#047857" style={{ flexShrink: 0 }} />
+                            <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '800', color: '#065F46', flexShrink: 1 }}>
+                              Pro không thời hạn
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#047857', flexShrink: 0 }}>
+                            {wallet.singleCredits} lượt
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#047857', paddingLeft: 22 }}>Không có ngày hết hạn • dùng cho AI Pro và Live Map</Text>
                       </View>
-                      <Text style={{ fontSize: 13, fontWeight: '800', color: '#92400E', flexShrink: 0 }}>
-                        {monthlyAvailable} lượt khả dụng
-                      </Text>
-                    </View>
-                    <Text style={{ fontSize: 11, color: '#92400E', paddingLeft: 22 }}>{monthlyExpiresAt ? `${monthlyExpired ? 'Đã hết hạn' : monthlyAvailable > 0 ? 'Còn hạn' : 'Đã dùng hết lượt, thời hạn còn hiệu lực'} • đến ${new Date(monthlyExpiresAt).toLocaleDateString('vi-VN')}` : 'Chưa có gói có hạn • chưa có ngày hết hạn'}</Text>
-                    {monthlyExpired && (statusData?.rawMonthlyCredits || 0) > 0 && <Text style={{ fontSize: 11, color: '#92400E', paddingLeft: 22 }}>{statusData?.rawMonthlyCredits} lượt đã hết hạn, không thể sử dụng.</Text>}
-                  </View>
+                      {/* Pro có hạn */}
+                      <View testID="wallet-pro-timed" style={{ backgroundColor: '#FFFBEB', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', gap: 5 }}>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexGrow: 1, flexShrink: 1 }}>
+                            <Calendar size={16} color="#B45309" style={{ flexShrink: 0 }} />
+                            <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 13, fontWeight: '800', color: '#92400E', flexShrink: 1 }}>
+                              Pro có hạn
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#92400E', flexShrink: 0 }}>
+                            {monthlyAvailable} lượt khả dụng
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#92400E', paddingLeft: 22 }}>{monthlyExpiresAt ? `${monthlyExpired ? 'Đã hết hạn' : monthlyAvailable > 0 ? 'Còn hạn' : 'Đã dùng hết lượt, thời hạn còn hiệu lực'} • đến ${new Date(monthlyExpiresAt).toLocaleDateString('vi-VN')}` : 'Chưa có gói có hạn • chưa có ngày hết hạn'}</Text>
+                        {monthlyExpired && (statusData?.rawMonthlyCredits || 0) > 0 && <Text style={{ fontSize: 11, color: '#92400E', paddingLeft: 22 }}>{statusData?.rawMonthlyCredits} lượt đã hết hạn, không thể sử dụng.</Text>}
+                      </View>
+                    </>
+                  )}
                 </View>
 
                 {/* Khi Đang Hiển Thị Mã QR Thanh Toán */}
                 {orderData ? (
-                  <View style={{ backgroundColor: '#F8FAFC', borderRadius: 20, padding: 20, borderWidth: 1.5, borderColor: orderData.method === 'momo' ? '#E879F9' : '#CBD5E1', alignItems: 'center', gap: 14 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                  <View style={{ backgroundColor: '#F8FAFC', borderRadius: 20, padding: compact ? 12 : 20, borderWidth: 1.5, borderColor: orderData.method === 'momo' ? '#E879F9' : '#CBD5E1', alignItems: 'center', gap: 14 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
                       <View style={{ gap: 2 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#EAB308' }} />
@@ -588,19 +599,19 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                     {/* QR Code Container */}
                     {qrImage ? (
                       <View style={{
-                        padding: 12, backgroundColor: '#fff', borderRadius: 16, borderWidth: 2,
+                        width: '100%', maxWidth: 248, padding: 12, backgroundColor: '#fff', borderRadius: 16, borderWidth: 2,
                         borderColor: orderData.method === 'momo' ? '#A21CAF' : '#10B981',
                         alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 10,
                       }}>
                         <Image
                           source={{ uri: qrImage }}
-                          style={{ width: 220, height: 220, borderRadius: 8 }}
+                          style={{ width: '100%', aspectRatio: 1, borderRadius: 8 }}
                           resizeMode="contain"
                         />
                         <Text style={{ marginTop: 10, fontSize: 16, fontWeight: '800', color: orderData.method === 'momo' ? '#86198F' : '#065F46' }}>
                           {formatVND(orderData.amount || selectedPlanObj?.amount || 0)}
                         </Text>
-                        <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                        <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2, textAlign: 'center' }}>
                           {orderData.method === 'momo' ? 'Mở MoMo quét QR hoặc bấm nút bên dưới' : 'Quét mã VietQR bằng mọi ứng dụng ngân hàng'}
                         </Text>
                       </View>
@@ -636,7 +647,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                           }}
                         >
                           <ExternalLink size={16} color="#fff" />
-                          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>
+                          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14, flexShrink: 1, textAlign: 'center' }}>
                             {orderData.method === 'momo' ? 'Mở Cổng / Ứng Dụng MoMo Để Thanh Toán' : 'Mở Trang Thanh Toán PayOS Trực Tiếp'}
                           </Text>
                         </Pressable>
@@ -675,7 +686,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                             </View>
                           )}
 
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ fontSize: 12, color: '#64748B' }}>Chủ tài khoản:</Text>
                             <Text style={{ fontSize: 12, fontWeight: '700', color: '#0F172A' }}>{orderData.accountName || 'MAI TUAN VINH'}</Text>
                           </View>
@@ -692,7 +703,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                           </View>
 
                           <View style={{ backgroundColor: '#FEF3C7', padding: 10, borderRadius: 8, borderWidth: 1, borderColor: '#FDE68A', gap: 4 }}>
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
                               <Text style={{ fontSize: 11, fontWeight: '700', color: '#92400E' }}>Nội dung chuyển khoản (bắt buộc):</Text>
                               <Pressable
                                 onPress={() => handleCopy(transferContent, 'content')}
@@ -710,7 +721,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
 
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                         <Text style={{ fontSize: 12, color: '#64748B' }}>Phương thức:</Text>
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: orderData.method === 'momo' ? '#A21CAF' : '#0F172A' }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', flexShrink: 1, textAlign: 'right', color: orderData.method === 'momo' ? '#A21CAF' : '#0F172A' }}>
                           {orderData.method === 'momo' ? 'Ví Điện Tử MoMo 💜' : 'VietQR (Chuyển khoản 24/7)'}
                         </Text>
                       </View>
@@ -718,7 +729,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
 
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <ActivityIndicator size="small" color={orderData.method === 'momo' ? '#A21CAF' : '#10B981'} />
-                      <Text style={{ fontSize: 12, color: orderData.method === 'momo' ? '#86198F' : '#047857', fontWeight: '600' }}>
+                      <Text style={{ fontSize: 12, color: orderData.method === 'momo' ? '#86198F' : '#047857', fontWeight: '600', flexShrink: 1 }}>
                         Hệ thống đang tự động lắng nghe giao dịch...
                       </Text>
                     </View>
@@ -772,8 +783,10 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                                 key={plan.id}
                                 onPress={() => setSelectedPlan(plan.id)}
                                 style={{
-                                  flex: 1,
-                                  minWidth: 210,
+                                  flexGrow: 1,
+                                  flexShrink: 1,
+                                  flexBasis: 210,
+                                  minWidth: 0,
                                   borderRadius: 18,
                                   padding: 16,
                                   borderWidth: 2,
@@ -828,14 +841,14 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                                 <View style={{ borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 8, gap: 4 }}>
                                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                     <Check size={12} color="#10B981" />
-                                    <Text style={{ fontSize: 11, color: '#166534', fontWeight: '700' }} numberOfLines={2}>
+                                    <Text style={{ fontSize: 11, color: '#166534', fontWeight: '700', flexShrink: 1 }}>
                                       {quotaBenefit}
                                     </Text>
                                   </View>
                                   {features.slice(1, 3).map((f, i) => (
                                     <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                       <Check size={12} color="#10B981" />
-                                      <Text style={{ fontSize: 11, color: '#475569' }} numberOfLines={1}>{f}</Text>
+                                      <Text style={{ fontSize: 11, color: '#475569', flexShrink: 1 }}>{f}</Text>
                                     </View>
                                   ))}
                                 </View>
@@ -874,19 +887,19 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                       <Text style={{ fontSize: 13, fontWeight: '800', color: '#1B3A2D', textTransform: 'uppercase', letterSpacing: 0.5 }}>
                         2. Chọn Phương Thức Thanh Toán
                       </Text>
-                      <View style={{ flexDirection: 'row', gap: 12 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                         {/* PayOS VietQR */}
                         <Pressable
                           onPress={() => setPaymentMethod('payos')}
                           style={{
-                            flex: 1, padding: 14, borderRadius: 16, borderWidth: 1.5,
+                            flexGrow: 1, flexShrink: 1, flexBasis: 205, minWidth: 0, padding: 14, borderRadius: 16, borderWidth: 1.5,
                             borderColor: paymentMethod === 'payos' ? BRAND_COLORS.primary : '#CBD5E1',
                             backgroundColor: paymentMethod === 'payos' ? '#F0FDF4' : '#fff',
                             flexDirection: 'row', alignItems: 'center', gap: 10,
                           }}
                         >
                           <CreditCard size={22} color={paymentMethod === 'payos' ? BRAND_COLORS.primary : '#64748B'} />
-                          <View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>VietQR (Ngân hàng)</Text>
                             <Text style={{ fontSize: 11, color: '#64748B' }}>Quét mã chuyển khoản tức thì</Text>
                           </View>
@@ -896,14 +909,14 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                         <Pressable
                           onPress={() => setPaymentMethod('momo')}
                           style={{
-                            flex: 1, padding: 14, borderRadius: 16, borderWidth: 1.5,
+                            flexGrow: 1, flexShrink: 1, flexBasis: 205, minWidth: 0, padding: 14, borderRadius: 16, borderWidth: 1.5,
                             borderColor: paymentMethod === 'momo' ? '#A21CAF' : '#CBD5E1',
                             backgroundColor: paymentMethod === 'momo' ? '#FDF4FF' : '#fff',
                             flexDirection: 'row', alignItems: 'center', gap: 10,
                           }}
                         >
                           <Text style={{ fontSize: 20 }}>💜</Text>
-                          <View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>Ví MoMo</Text>
                             <Text style={{ fontSize: 11, color: '#64748B' }}>Cổng thanh toán điện tử MoMo</Text>
                           </View>
@@ -917,7 +930,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                       disabled={loading || !selectedPlanObj || (needsReplacement && !replacePersonal)}
                       style={{
                         backgroundColor: BRAND_COLORS.primary,
-                        paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
+                        paddingVertical: 14, paddingHorizontal: 12, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
                         flexDirection: 'row', gap: 8, shadowColor: BRAND_COLORS.primary, shadowOpacity: 0.25, shadowRadius: 12,
                         opacity: loading || !selectedPlanObj || (needsReplacement && !replacePersonal) ? 0.7 : 1,
                       }}
@@ -927,7 +940,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                       ) : (
                         <>
                           <ShieldCheck size={18} color="#fff" />
-                          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15 }}>
+                          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15, flexShrink: 1, textAlign: 'center' }}>
                             {selectedPlanObj
                               ? `Thanh toán ${selectedPlanObj.label} — ${formatVND(selectedPlanObj.amount)}`
                               : 'Chọn gói cước để tiếp tục'}
@@ -944,7 +957,7 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
             {activeTab === 'history' && (
               <View style={{ gap: 12 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#1B3A2D' }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#1B3A2D', flexShrink: 1 }}>
                     Lịch Sử Đơn Hàng Của Bạn
                   </Text>
                   <Pressable onPress={() => refetchHistory()} style={{ padding: 6, borderRadius: 8, backgroundColor: '#F1F5F9' }}>
@@ -985,8 +998,8 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess,
                             flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                           }}
                         >
-                          <View style={{ gap: 4, flex: 1, marginRight: 12 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <View style={{ gap: 4, flex: 1, minWidth: 0, marginRight: 12 }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                               <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
                                 Mã: {orderCodeLabel}
                               </Text>

@@ -107,6 +107,7 @@ export default function Dashboard() {
   const userEmail = user?.email || '';
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const compactHeader = width < 1024;
   const singleColumn = width < 480;
   const dashboardScroll = useRef<ScrollView>(null);
   const cityMenuY = useRef(0);
@@ -299,10 +300,10 @@ export default function Dashboard() {
         style={{
           borderBottomWidth: 1,
           borderBottomColor: 'rgba(255,255,255,0.08)',
-          paddingTop: isMobile ? Math.max(insets.top, 12) : undefined,
+          paddingTop: compactHeader ? Math.max(insets.top, 12) : undefined,
         }}
       >
-        {isMobile ? (
+        {compactHeader ? (
           /* Single-row Navbar trên Mobile */
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             {/* CỤM BÊN TRÁI: Logo ViVu Planner */}
@@ -509,7 +510,7 @@ export default function Dashboard() {
               </Pressable>
             </View>
 
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center gap-2" style={{ flexShrink: 1, minWidth: 0 }}>
               <SystemClock variant="light" />
               {(() => {
                 const chip = formatHeaderChip(paymentStatus);
@@ -551,8 +552,9 @@ export default function Dashboard() {
               )}
               <Pressable
                 onPress={() => router.push('/profile' as any)}
+                accessibilityLabel="Hồ sơ"
                 className="flex-row items-center gap-2 px-3 py-1.5 rounded-full border border-white/20 bg-white/10 hover:border-white/40"
-                style={{ cursor: 'pointer' as any }}
+                style={{ maxWidth: 144, flexShrink: 1, minWidth: 0, cursor: 'pointer' as any }}
               >
                 {profile?.avatar_url ? (
                   <Image
@@ -564,7 +566,7 @@ export default function Dashboard() {
                     <User size={12} color="#FFFFFF" />
                   </View>
                 )}
-                <Text className="text-white text-xs font-semibold" numberOfLines={1}>
+                <Text className="text-white text-xs font-semibold" style={{ flexShrink: 1, minWidth: 0 }} numberOfLines={1}>
                   {profile?.full_name || userEmail}
                 </Text>
               </Pressable>
