@@ -96,7 +96,7 @@ export default function LocalizedBentoGrid() {
           color: '#2D4B54',
           letterSpacing: -0.5,
         }}>
-          Địa điểm bản địa tuyển chọn bởi AI & Du khách
+          Địa điểm bản địa tuyển chọn bởi Cộng đồng & Du khách
         </Text>
         <Text style={{ color: '#4B6E79', fontSize: 14, maxWidth: 640, lineHeight: 22 }}>
           Khám phá những trải nghiệm độc lạ, nét văn hóa đặc trưng và địa điểm nguyên sơ không có trên các bản đồ thông thường.
