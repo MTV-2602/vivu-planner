@@ -107,6 +107,7 @@ export default function Dashboard() {
   const userEmail = user?.email || '';
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const singleColumn = width < 480;
   const dashboardScroll = useRef<ScrollView>(null);
   const cityMenuY = useRef(0);
   const showCityMenu = () => dashboardScroll.current?.scrollTo({ y: cityMenuY.current, animated: true });
@@ -327,38 +328,19 @@ export default function Dashboard() {
             {/* CỤM BÊN PHẢI: Bảng tin + Pro + Profile + Đăng xuất */}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
               {/* Nút 🔗 Nhập mã — ẩn text khi màn hình < 380px để tránh tràn */}
-              <Pressable
-                testID="btn-open-join-trip-modal-header"
-                onPress={() => setShowJoinModal(true)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 3,
-                  paddingHorizontal: 6,
-                  paddingVertical: 4,
-                  borderRadius: 10,
-                  backgroundColor: 'rgba(255,255,255,0.12)',
-                  borderWidth: 1,
-                  borderColor: 'rgba(255,255,255,0.2)',
-                  cursor: 'pointer' as any,
-                }}
-              >
-                <Text style={{ fontSize: 10.5 }}>🔗</Text>
-                {!isNarrow && (
-                  <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' }}>
-                    Nhập mã
-                  </Text>
-                )}
-              </Pressable>
-
               {/* Nút 🌟 Bảng Tin — ẩn text khi màn hình < 380px để tránh tràn */}
               <Pressable
                 testID="nav-link-feed"
+                accessibilityRole="button"
+                accessibilityLabel="Bảng tin"
                 onPress={() => router.push((APP_ROUTES.FEED || '/bang-tin') as any)}
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 3,
+                  minHeight: 44,
+                  minWidth: 44,
+                  justifyContent: 'center',
                   paddingHorizontal: 6,
                   paddingVertical: 4,
                   borderRadius: 10,
@@ -394,11 +376,15 @@ export default function Dashboard() {
 
                 return (
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={chip.text}
                     onPress={() => setShowPremiumModal(true)}
                     style={{
                       flexDirection: 'row',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      minHeight: 44,
+                      minWidth: 44,
                       gap: 2,
                       paddingHorizontal: 6,
                       paddingVertical: 4,
@@ -434,8 +420,12 @@ export default function Dashboard() {
 
               {/* Nút Profile / Avatar */}
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Hồ sơ"
                 onPress={() => router.push('/profile' as any)}
                 style={{
+                  minWidth: 44,
+                  minHeight: 44,
                   alignItems: 'center',
                   justifyContent: 'center',
                   cursor: 'pointer' as any,
@@ -466,10 +456,12 @@ export default function Dashboard() {
 
               {/* Nút Đăng xuất (Thoát) */}
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đăng xuất"
                 onPress={handleLogout}
                 style={{
-                  width: 24,
-                  height: 24,
+                  width: 44,
+                  height: 44,
                   borderRadius: 7,
                   backgroundColor: 'rgba(239, 68, 68, 0.25)',
                   alignItems: 'center',
@@ -619,8 +611,9 @@ export default function Dashboard() {
             </Text>
           </View>
 
-          <View className="flex-row gap-3 flex-wrap">
-            <Pressable accessibilityRole="button" onPress={() => setShowFamily(true)} className="px-4 py-2.5 rounded-xl border border-brand-line bg-white">
+          <View className="flex-row gap-3 flex-wrap" style={singleColumn ? { width: '100%' } : undefined}>
+            <Pressable accessibilityRole="button" onPress={() => setShowFamily(true)} className="px-4 py-2.5 rounded-xl border border-brand-line bg-white"
+              style={singleColumn ? { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' } : undefined}>
               <Text className="text-sm font-bold text-brand-primary">Nhóm Pro</Text>
             </Pressable>
             <Pressable
@@ -631,6 +624,7 @@ export default function Dashboard() {
                 backgroundColor: WEB_THEME.card,
                 borderColor: WEB_THEME.primary,
                 borderWidth: 1.5,
+                ...(singleColumn ? { flex: 1, minHeight: 44, justifyContent: 'center' } : {}),
                 boxShadow: '0 2px 8px rgba(15, 76, 92, 0.08)' as any,
                 cursor: 'pointer' as any,
               }}
@@ -640,9 +634,11 @@ export default function Dashboard() {
 
             <Pressable
               onPress={showCityMenu}
+              accessibilityRole="button"
               className="bg-brand-accent flex-row items-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl"
               style={{
                 boxShadow: '0 4px 14px rgba(12, 119, 176, 0.25)' as any,
+                ...(singleColumn ? { width: '100%', minHeight: 44, justifyContent: 'center' } : {}),
                 cursor: 'pointer' as any,
               }}
             >
@@ -681,14 +677,14 @@ export default function Dashboard() {
             {trips?.map((trip, idx) => {
               const isAiPro = Boolean(trip.preferences?.is_ai_pro || (trip as any).is_ai_pro || trip.preferences?.ai_tier === 'pro');
               return (
-              <Reveal key={trip.id} delay={idx * 60} style={{ width: isMobile ? '48.5%' : undefined, flex: isMobile ? undefined : 1, minWidth: isMobile ? undefined : 280, maxWidth: isMobile ? undefined : 380 }}>
+              <Reveal key={trip.id} delay={idx * 60} style={{ width: isMobile ? (singleColumn ? '100%' : '48.5%') : undefined, flex: isMobile ? undefined : 1, minWidth: isMobile ? undefined : 280, maxWidth: isMobile ? undefined : 380 }}>
                 <Pressable
                   onPress={() => router.push(APP_ROUTES.TRIP_DETAIL(trip.id) as any)}
                   className="rounded-2xl"
                   style={{
                     padding: isMobile ? 12 : 20,
                     width: '100%',
-                    minHeight: isMobile ? 180 : undefined,
+                    minHeight: isMobile && !singleColumn ? 180 : undefined,
                     borderRadius: 18,
                     cursor: 'pointer' as any,
                     backgroundColor: WEB_THEME.card,
@@ -825,7 +821,7 @@ export default function Dashboard() {
                       <View style={{ gap: 2 }}>
                         <Text
                           style={{
-                            fontSize: isMobile ? 14 : 18,
+                            fontSize: isMobile ? (singleColumn ? 16 : 14) : 18,
                             fontWeight: '700',
                             fontFamily: 'Lora_700Bold',
                             color: WEB_THEME.primary,

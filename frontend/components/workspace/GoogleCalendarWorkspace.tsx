@@ -50,6 +50,7 @@ import { useRealtimeChannel, tripTopic } from '../../lib/realtime';
 import { formatCalendarTime, MINUTES_PER_DAY, parseCalendarTime } from '../../lib/calendarTime';
 import { getCityCenterCoords } from '../map/CuratedMap';
 import { getCuratedPlacesForCity } from '../../constants/curatedPlaces';
+import CalendarDragHandle from './CalendarDragHandle';
 
 export interface CalendarEventItem {
   id: string;
@@ -316,6 +317,7 @@ export interface GoogleCalendarWorkspaceProps {
   lockedItems?: Record<string, string>;
   onBackToCollecting?: (slot?: CalendarSlot) => void;
   onEventDelta?: (delta: CalendarDeltaAction) => void;
+  onTouchDragChange?: (dragging: boolean) => void;
   externalDelta?: CalendarDeltaAction | null;
 }
 
@@ -424,6 +426,7 @@ export default function GoogleCalendarWorkspace({
   lockedItems,
   onBackToCollecting,
   onEventDelta,
+  onTouchDragChange,
   externalDelta,
 }: GoogleCalendarWorkspaceProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -900,6 +903,10 @@ export default function GoogleCalendarWorkspace({
   const [moveTimeError, setMoveTimeError] = useState('');
   const [addActivitySlot, setAddActivitySlot] = useState<CalendarSlot | null>(null);
   const timelineScroll = useRef<ScrollView>(null);
+  const [mobileAgenda, setMobileAgenda] = useState(false);
+  const timelineOffset = useRef(0);
+  const nativeDragScroll = useRef({ startOffset: 0, left: 0, top: 0, width: 0, height: 0 });
+  const nativeDragFrame = useRef<number | null>(null);
 
   const openMoveDialog = (event: CalendarEventItem) => {
     setSelectedMoveDay(event.dayNumber);
@@ -946,11 +953,12 @@ export default function GoogleCalendarWorkspace({
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const firstEvent = eventsRef.current.reduce((earliest, event) =>
-        event.dayNumber === activeDay ? Math.min(earliest, eventStart(event)) : earliest, 6 * 60);
-      timelineScroll.current?.scrollTo({ y: Math.max(0, firstEvent - firstTimelineMinute) * PIXELS_PER_MINUTE, animated: false });
+        event.dayNumber === activeDay ? Math.min(earliest, eventStart(event)) : earliest, Infinity);
+      const defaultStart = isDesktop || !Number.isFinite(firstEvent) ? Math.min(6 * 60, firstEvent) : firstEvent - 30;
+      timelineScroll.current?.scrollTo({ y: Math.max(0, defaultStart - firstTimelineMinute) * PIXELS_PER_MINUTE, animated: false });
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeDay, mobileTimeFilter, firstTimelineMinute]);
+  }, [activeDay, mobileTimeFilter, firstTimelineMinute, mobileAgenda, isDesktop]);
 
   const budgetSummary = useMemo(() => {
     const scopeEvents = wholeTripBudget ? events : currentDayEvents;
@@ -1816,13 +1824,14 @@ export default function GoogleCalendarWorkspace({
     }
   };
 
-  // Kéo thả trên web desktop
+  // Trên màn hình cảm ứng, chỉ bắt đầu kéo từ tay nắm để phần còn lại vẫn cuộn được.
   const handleStartPointerDrag = (
     item: StandbyPlaceItem | CalendarEventItem,
     type: 'event' | 'standby' | 'resize',
-    event: React.PointerEvent<HTMLElement>
+    event: React.PointerEvent<HTMLElement>,
+    fromHandle = false,
   ) => {
-    if (readOnly || !isDesktop || event.button !== 0 || pointerDragRef.current) return;
+    if (readOnly || (!isDesktop && !fromHandle) || event.button !== 0 || pointerDragRef.current) return;
     if (!isUserPro) {
       onUpgradePro?.();
       showToast('🔒 Tính năng kéo thả lịch trình dành riêng cho thành viên Gói PRO!');
@@ -1838,7 +1847,9 @@ export default function GoogleCalendarWorkspace({
     }
 
     const { clientX, clientY, pointerId } = event;
-    const bounds = type === 'standby' ? null : event.currentTarget.getBoundingClientRect();
+    const bounds = type === 'standby' ? null : (fromHandle
+      ? event.currentTarget.closest('[data-testid^="calendar-event-card-"]')
+      : event.currentTarget)?.getBoundingClientRect();
     const drag = {
       type, id: item.id, item, pointerId, startX: clientX, startY: clientY,
       currentX: clientX, currentY: clientY,
@@ -1846,6 +1857,7 @@ export default function GoogleCalendarWorkspace({
     };
     pointerDragRef.current = drag;
     setPointerDrag(drag);
+    if (fromHandle) event.currentTarget.setPointerCapture(pointerId);
     onUserAction?.('đang kéo "' + title + '"', 'drag_item', title, item.id);
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'grabbing';
@@ -1853,6 +1865,95 @@ export default function GoogleCalendarWorkspace({
 
   const dragActions = useRef({ moveEventToMinute, addPlaceToCalendar, removeEventToStandby, onUserAction, canEdit: true });
   dragActions.current = { moveEventToMinute, addPlaceToCalendar, removeEventToStandby, onUserAction, canEdit: !readOnly && isUserPro };
+
+  const clearDrag = (drag: NonNullable<typeof pointerDrag>, committed: boolean) => {
+    pointerDragRef.current = null;
+    setPointerDrag(null);
+    setHoveredMinute(null);
+    setHoveredCartZone(false);
+    setHoveredDayTab(null);
+
+    const pending = pendingPatchRef.current;
+    pendingPatchRef.current = null;
+    if (pending) {
+      const byPlace = new Map(pending.events.map(item => [item.placeId || item.id, item]));
+      setEvents(previous => {
+        const next = previous.map(item => {
+          if (committed && (item.id === drag.id || item.placeId === drag.id)) return item;
+          const patch = byPlace.get(item.placeId || item.id);
+          return patch ? { ...item, dayNumber: patch.dayNumber, startHour: patch.startHour,
+            startMinute: patch.startMinute, durationMinutes: patch.durationMinutes || item.durationMinutes } : item;
+        });
+        eventsRef.current = next;
+        return next;
+      });
+    }
+    const title = 'title' in drag.item ? drag.item.title : drag.item.name;
+    dragActions.current.onUserAction?.('đã thả "' + title + '"', 'drag_end', title, drag.id);
+  };
+
+  const nativeTargetMinute = (event: CalendarEventItem, startY: number, y: number) => {
+    const delta = (y - startY + timelineOffset.current - nativeDragScroll.current.startOffset) / PIXELS_PER_MINUTE;
+    const minute = eventStart(event) + Math.round(delta / 5) * 5;
+    return Math.min(Math.max(minute, firstTimelineMinute), lastTimelineMinute - 1, latestStart(event.durationMinutes));
+  };
+
+  const startNativeDrag = (item: CalendarEventItem, x: number, y: number) => {
+    if (pointerDragRef.current || !dragActions.current.canEdit || getLockUser(item)) return false;
+    const drag = { type: 'event' as const, id: item.id, item, pointerId: -1, startX: x, startY: y, currentX: x, currentY: y, offsetY: 0 };
+    pointerDragRef.current = drag;
+    nativeDragScroll.current = { startOffset: timelineOffset.current, left: 0, top: 0, width: 0, height: 0 };
+    timelineScroll.current?.getNativeScrollRef()?.measureInWindow((left, top, width, height) => {
+      if (pointerDragRef.current?.id === drag.id) Object.assign(nativeDragScroll.current, { left, top, width, height });
+    });
+    setPointerDrag(drag);
+    onTouchDragChange?.(true);
+    onUserAction?.('đang kéo "' + item.title + '"', 'drag_item', item.title, item.id);
+    return true;
+  };
+
+  const previewNativeDrag = () => {
+    nativeDragFrame.current = null;
+    const drag = pointerDragRef.current;
+    if (!drag || drag.pointerId !== -1 || !('durationMinutes' in drag.item)) return;
+    const { top, height } = nativeDragScroll.current;
+    const y = drag.currentY;
+    const edge = height && y >= top && y <= top + height ? (y - top < 36 ? -8 : top + height - y < 36 ? 8 : 0) : 0;
+    const offset = Math.max(0, Math.min((lastTimelineMinute - firstTimelineMinute) * PIXELS_PER_MINUTE - height, timelineOffset.current + edge));
+    if (edge && offset !== timelineOffset.current) {
+      timelineOffset.current = offset;
+      timelineScroll.current?.scrollTo({ y: offset, animated: false });
+      nativeDragFrame.current = requestAnimationFrame(previewNativeDrag);
+    }
+    setHoveredMinute(nativeTargetMinute(drag.item, drag.startY, y));
+  };
+
+  const moveNativeDrag = (x: number, y: number) => {
+    const drag = pointerDragRef.current;
+    if (!drag || drag.pointerId !== -1) return;
+    drag.currentX = x;
+    drag.currentY = y;
+    if (nativeDragFrame.current === null) previewNativeDrag();
+  };
+
+  const finishNativeDrag = (x: number, y: number, cancelled: boolean) => {
+    const drag = pointerDragRef.current;
+    if (!drag || drag.pointerId !== -1 || !('durationMinutes' in drag.item)) return;
+    if (nativeDragFrame.current !== null) cancelAnimationFrame(nativeDragFrame.current);
+    nativeDragFrame.current = null;
+    const { left, top, width, height } = nativeDragScroll.current;
+    const withinTimeline = !height || (y >= top && y <= top + height && x >= left && x <= left + width);
+    const changed = !cancelled && withinTimeline && Math.abs(y - drag.startY) >= 8;
+    const { item } = drag;
+    const committed = changed && dragActions.current.moveEventToMinute(item.id, nativeTargetMinute(item, drag.startY, y), item.dayNumber);
+    clearDrag(drag, committed);
+    onTouchDragChange?.(false);
+  };
+
+  useEffect(() => () => {
+    if (nativeDragFrame.current !== null) cancelAnimationFrame(nativeDragFrame.current);
+    if (pointerDragRef.current?.pointerId === -1) onTouchDragChange?.(false);
+  }, [onTouchDragChange]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -1875,9 +1976,10 @@ export default function GoogleCalendarWorkspace({
         timelineDay = days[column] ?? null;
         const duration = 'durationMinutes' in drag.item ? drag.item.durationMinutes : drag.item.suggestedDuration || 90;
         const offset = firstTimelineMinute + Math.round((drag.currentY - rect.top - drag.offsetY) / (PIXELS_PER_MINUTE * zoom));
+        const targetMinute = isDesktop ? offset : Math.round(offset / 5) * 5;
         minute = drag.type === 'resize' && 'startHour' in drag.item
           ? Math.max(eventStart(drag.item) + 1, Math.min(MINUTES_PER_DAY, offset))
-          : Math.max(0, Math.min(latestStart(duration), offset));
+          : Math.max(firstTimelineMinute, Math.min(latestStart(duration), targetMinute));
       }
       return { cart, day, minute, timelineDay, hit };
     };
@@ -1921,7 +2023,7 @@ export default function GoogleCalendarWorkspace({
       const actions = dragActions.current;
       const title = 'title' in drag.item ? drag.item.title : drag.item.name;
       let committed = false;
-      if (!cancelled && actions.canEdit && Math.hypot(x - drag.startX, y - drag.startY) >= (drag.type === 'resize' ? 1 : 3)) {
+      if (!cancelled && actions.canEdit && Math.hypot(x - drag.startX, y - drag.startY) >= (drag.type === 'resize' ? 1 : isDesktop ? 3 : 8)) {
         const { cart, day, minute, timelineDay } = targetAtPointer({ ...drag, currentX: x, currentY: y });
         if (drag.type === 'resize') {
           const item = drag.item as CalendarEventItem;
@@ -1947,30 +2049,9 @@ export default function GoogleCalendarWorkspace({
         }
       }
 
-      pointerDragRef.current = null;
-      setPointerDrag(null);
-      setHoveredMinute(null);
-      setHoveredCartZone(false);
-      setHoveredDayTab(null);
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
-
-      const pending = pendingPatchRef.current;
-      pendingPatchRef.current = null;
-      if (pending) {
-        const byPlace = new Map(pending.events.map((item) => [item.placeId || item.id, item]));
-        setEvents((previous) => {
-          const next = previous.map((item) => {
-            if (committed && (item.id === drag.id || item.placeId === drag.id)) return item;
-            const patch = byPlace.get(item.placeId || item.id);
-            return patch ? { ...item, dayNumber: patch.dayNumber, startHour: patch.startHour,
-              startMinute: patch.startMinute, durationMinutes: patch.durationMinutes || item.durationMinutes } : item;
-          });
-          eventsRef.current = next;
-          return next;
-        });
-      }
-      actions.onUserAction?.('đã thả "' + title + '"', 'drag_end', title, drag.id);
+      clearDrag(drag, committed);
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
     };
@@ -1997,7 +2078,7 @@ export default function GoogleCalendarWorkspace({
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
     };
-  }, [showToast, firstTimelineMinute]);
+  }, [showToast, firstTimelineMinute, isDesktop]);
 
   // Quản lý số ngày
   const handleRemoveDay = (dNum: number) => {
@@ -2437,7 +2518,7 @@ export default function GoogleCalendarWorkspace({
             </Text>
             <Text style={{ fontSize: 11, color: '#5F6368' }}>
               {cityName} · {isUserPro
-                ? (isDesktop ? 'Kéo thẻ để đổi giờ, kéo mép dưới để chỉnh thời lượng' : 'Dùng nút Đổi giờ để chỉnh giờ và phút')
+                ? (isDesktop ? 'Kéo thẻ để đổi giờ, kéo mép dưới để chỉnh thời lượng' : 'Kéo tay nắm để đổi giờ hoặc chạm Đổi giờ để nhập chính xác')
                 : 'Lịch trình chế độ xem. Nâng cấp Gói PRO để chỉnh giờ hoạt động'}
             </Text>
           </View>
@@ -2449,7 +2530,8 @@ export default function GoogleCalendarWorkspace({
             { id: 'toggle-route-map', label: 'bản đồ', visible: showRouteMap, onPress: onToggleRouteMap },
             { id: 'toggle-calendar-timeline', label: 'lịch', visible: showTimeline, onPress: onToggleTimeline },
           ].map(({ id, label, visible, onPress }) => onPress && (
-            <Pressable key={id} accessibilityRole="button" testID={id} onPress={onPress}
+            <Pressable key={id} accessibilityRole="button" accessibilityState={{ expanded: visible }} testID={id} onPress={onPress}
+              style={isDesktop ? undefined : { minHeight: 44, justifyContent: 'center' }}
               className="rounded-lg border border-brand-accent/30 bg-brand-accent/10 px-2.5 py-2">
               <Text className="text-xs font-bold text-brand-accent">{visible ? 'Ẩn ' : 'Hiện '}{label}</Text>
             </Pressable>
@@ -2474,7 +2556,8 @@ export default function GoogleCalendarWorkspace({
           {isDetailPage && (
             <Pressable accessibilityRole="button" accessibilityState={{ selected: wholeTripBudget }}
               onPress={() => setWholeTripBudget(true)}
-              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: wholeTripBudget ? WEB_THEME.accent : '#F1F3F4' }}>
+              style={{ paddingHorizontal: 12, paddingVertical: 7, minHeight: isDesktop ? undefined : 44, justifyContent: 'center',
+                borderRadius: 10, backgroundColor: wholeTripBudget ? WEB_THEME.accent : '#F1F3F4' }}>
               <Text style={{ fontSize: 12, fontWeight: '800', color: wholeTripBudget ? '#FFFFFF' : '#3C4043' }}>Cả chuyến</Text>
             </Pressable>
           )}
@@ -2504,13 +2587,15 @@ export default function GoogleCalendarWorkspace({
                   borderColor: isHoveredTab || isActive ? WEB_THEME.accent : 'rgba(27,36,32,0.08)',
                   paddingLeft: 12,
                   paddingRight: !isDetailPage && daysCount > 1 && !readOnly ? 6 : 12,
-                  paddingVertical: 7,
+                  paddingVertical: isDesktop ? 7 : 0,
                 }}
               >
                 <Pressable
                   testID={`tab-day-${dNum}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
                   onPress={() => { setActiveDay(dNum); setWholeTripBudget(false); }}
-                  style={{ cursor: 'pointer' as any }}
+                  style={{ cursor: 'pointer' as any, minHeight: isDesktop ? undefined : 44, justifyContent: 'center' }}
                 >
                   <Text
                     style={{
@@ -2630,7 +2715,7 @@ export default function GoogleCalendarWorkspace({
       <View
         style={{
           flexDirection: isDesktop ? 'row' : 'column',
-          minHeight: showTimeline || (expandDetailMap && showRouteMap) ? 760 : undefined,
+          minHeight: isDesktop && (showTimeline || expandDetailMap && showRouteMap) ? 760 : undefined,
         }}
       >
         {showTripActions && tripActions && (
@@ -3258,6 +3343,18 @@ export default function GoogleCalendarWorkspace({
 
             {/* Thanh lọc khung giờ nhanh cho Mobile */}
             {!isDesktop && (
+              <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+                {[{ list: false, label: 'Lịch giờ' }, { list: true, label: 'Danh sách' }].map(option => (
+                  <Pressable key={option.label} accessibilityRole="button" accessibilityState={{ selected: mobileAgenda === option.list }}
+                    onPress={() => setMobileAgenda(option.list)}
+                    style={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 9,
+                      backgroundColor: mobileAgenda === option.list ? WEB_THEME.primary : '#F1F3F4' }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: mobileAgenda === option.list ? '#FFFFFF' : '#3C4043' }}>{option.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            {!isDesktop && !mobileAgenda && (
               <View
                 style={{
                   flexDirection: 'row',
@@ -3270,19 +3367,23 @@ export default function GoogleCalendarWorkspace({
               >
                 {[
                   { key: 'all', label: 'Cả ngày' },
-                  { key: 'morning', label: 'Sáng (00h - 12h)' },
-                  { key: 'afternoon', label: 'Chiều (12h - 18h)' },
-                  { key: 'evening', label: 'Tối (18h - 24h)' },
+                  { key: 'morning', label: 'Sáng' },
+                  { key: 'afternoon', label: 'Chiều' },
+                  { key: 'evening', label: 'Tối' },
                 ].map((tab) => {
                   const isSelected = mobileTimeFilter === tab.key;
                   return (
                     <Pressable
                       key={tab.key}
                       testID={`filter-tab-${tab.key}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
                       onPress={() => setMobileTimeFilter(tab.key as any)}
                       style={{
                         paddingHorizontal: 10,
                         paddingVertical: 5,
+                        minHeight: 44,
+                        justifyContent: 'center',
                         borderRadius: 16,
                         backgroundColor: isSelected ? '#1A73E8' : '#F1F3F4',
                         borderWidth: 1,
@@ -3315,10 +3416,37 @@ export default function GoogleCalendarWorkspace({
                 ))}
               </View>
             )}
-            <ScrollView
+            {!isDesktop && mobileAgenda ? (
+              <View testID="calendar-mobile-agenda" style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 8 }}>
+                {currentDayEvents.length === 0 && <Text style={{ paddingVertical: 12, color: '#5F6368' }}>Ngày này chưa có hoạt động.</Text>}
+                {currentDayEvents.map(event => {
+                  const colors = CATEGORY_COLORS[event.category] || CATEGORY_COLORS.default;
+                  const canOpen = (!readOnly && isUserPro && !getLockUser(event)) || canEditBudget !== false;
+                  return (
+                    <View key={event.id} style={{ minHeight: 60, paddingLeft: 12, paddingRight: 6, paddingVertical: 6,
+                      flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 8,
+                      borderLeftWidth: 3, borderLeftColor: colors.border, backgroundColor: colors.bg }}>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={{ fontSize: 14 + textOffset, fontWeight: '800', color: '#1B2420' }}>{event.title}</Text>
+                        <Text style={{ fontSize: 12 + textOffset, color: colors.text }}>
+                          {formatCalendarTime(eventStart(event))} – {formatCalendarTime(Math.min(MINUTES_PER_DAY, eventStart(event) + event.durationMinutes))}
+                        </Text>
+                      </View>
+                      {canOpen && <Pressable onPress={() => openMoveDialog(event)} accessibilityRole="button"
+                        accessibilityLabel={'Mở tùy chọn ' + event.title} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+                        <Clock size={18} color={colors.text} />
+                      </Pressable>}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : <ScrollView
               ref={timelineScroll}
               testID="calendar-time-grid"
               nestedScrollEnabled
+              scrollEnabled={Platform.OS === 'web' || pointerDrag?.pointerId !== -1}
+              scrollEventThrottle={16}
+              onScroll={event => { timelineOffset.current = event.nativeEvent.contentOffset.y; }}
               persistentScrollbar={Platform.OS === 'android'}
               style={{ maxHeight: isDesktop ? 520 : 480, marginHorizontal: 14 }}
               contentContainerStyle={{ paddingBottom: 18 }}
@@ -3370,6 +3498,7 @@ export default function GoogleCalendarWorkspace({
                     const lockUserId = getLockUser(event);
                     const lockName = lockUserId && (onlineMembersRef.current?.find((member) => member.user_id === lockUserId)?.display_name || 'Thành viên');
                     const canMove = !readOnly && isUserPro && !lockUserId;
+                    const canTouchDrag = canMove && !isDesktop && height >= 44 && laneCount < 3;
                     const canOpenActions = canMove || (canEditBudget !== false && height < 58);
                     const showMoveLabel = canMove && laneCount < (isDesktop ? 3 : 2) && height >= 24;
                     const expense = eventExpenseMap[event.id];
@@ -3401,7 +3530,7 @@ export default function GoogleCalendarWorkspace({
                           borderWidth: highlighted ? 2 : 0, borderColor: '#1A73E8',
                         }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 18,
-                            paddingRight: canOpenActions ? (showMoveLabel ? 52 + textOffset * 3 : 13) : 0 }}>
+                            paddingRight: (canTouchDrag ? 44 : 0) + (canOpenActions ? (showMoveLabel ? 52 + textOffset * 3 : 13) : 0) }}>
                             <Text numberOfLines={1} style={{ flex: 1, fontSize: 12 + textOffset, fontWeight: '800', color: '#1B2420' }}>
                               {event.title}
                             </Text>
@@ -3437,7 +3566,7 @@ export default function GoogleCalendarWorkspace({
                             testID={'btn-pick-hour-' + event.id}
                             onPress={() => openMoveDialog(event)}
                             hitSlop={height < 20 ? { top: 3, bottom: 3, left: 2, right: 2 } : undefined}
-                            style={{ position: 'absolute', top: 0, right: 5, height: Math.min(20, height),
+                            style={{ position: 'absolute', top: 0, right: canTouchDrag ? 49 : 5, height: Math.min(isDesktop ? 20 : 36, height),
                               paddingHorizontal: 3, backgroundColor: colors.bg, flexDirection: 'row', alignItems: 'center', gap: 2 }}
                           >
                             {canMove ? <Clock size={12} color={colors.text} /> : <DollarSign size={12} color={colors.text} />}
@@ -3446,6 +3575,14 @@ export default function GoogleCalendarWorkspace({
                             )}
                           </Pressable>
                         )}
+                        {canTouchDrag && <CalendarDragHandle id={event.id} name={event.title} color={colors.text}
+                          onWebStart={pointer => {
+                            pointer.stopPropagation();
+                            handleStartPointerDrag(event, 'event', pointer, true);
+                          }}
+                          onNativeStart={(x, y) => startNativeDrag(event, x, y)}
+                          onNativeMove={moveNativeDrag}
+                          onNativeEnd={finishNativeDrag} />}
                         {canMove && isDesktop && (
                           <View
                             testID={'resize-event-' + event.id}
@@ -3467,11 +3604,16 @@ export default function GoogleCalendarWorkspace({
                     <View pointerEvents="none" style={{
                       position: 'absolute', top: (hoveredMinute - firstTimelineMinute) * PIXELS_PER_MINUTE,
                       left: 0, right: 0, height: 2, backgroundColor: '#1A73E8',
-                    }} />
+                    }}>
+                      {pointerDrag?.pointerId === -1 && <Text style={{ position: 'absolute', right: 0, bottom: 2, backgroundColor: '#1A73E8',
+                        color: '#FFFFFF', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, fontWeight: '700' }}>
+                        {formatCalendarTime(hoveredMinute)}
+                      </Text>}
+                    </View>
                   )}
                 </View>
               </View>
-            </ScrollView>
+            </ScrollView>}
 
           </View>
 

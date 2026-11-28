@@ -801,8 +801,8 @@ export default function CommunityFeedScreen() {
       {/* ── Main Body ────────────────────────────────────────────────────── */}
       <ScrollView
         contentContainerStyle={{
-          paddingHorizontal: 20,
-          paddingVertical: 24,
+          paddingHorizontal: isMobile ? 12 : 20,
+          paddingVertical: isMobile ? 16 : 24,
           maxWidth: 960,
           alignSelf: 'center',
           width: '100%',
@@ -814,18 +814,18 @@ export default function CommunityFeedScreen() {
           style={{
             backgroundColor: WEB_THEME.primary,
             borderRadius: 20,
-            padding: 24,
+            padding: isMobile ? 16 : 24,
             borderWidth: 1,
             borderColor: 'rgba(255,255,255,0.1)',
             boxShadow: '0 8px 24px rgba(15, 76, 92, 0.2)' as any,
-            flexDirection: 'row',
-            alignItems: 'center',
+            flexDirection: isMobile ? 'column' : 'row',
+            alignItems: isMobile ? 'stretch' : 'center',
             justifyContent: 'space-between',
-            flexWrap: 'wrap',
+            flexWrap: isMobile ? 'nowrap' : 'wrap',
             gap: 16,
           }}
         >
-          <View style={{ flex: 1, minWidth: 280, gap: 6 }}>
+          <View style={{ flex: isMobile ? undefined : 1, minWidth: isMobile ? 0 : 280, gap: 6 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <View
                 style={{
@@ -868,10 +868,13 @@ export default function CommunityFeedScreen() {
 
           <Pressable
             testID="btn-open-create-post"
+            accessibilityRole="button"
             onPress={() => setShowCreateModal(true)}
             style={({ pressed }) => [{
               flexDirection: 'row',
               alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: 44,
               gap: 8,
               backgroundColor: WEB_THEME.card,
               paddingHorizontal: 22,
@@ -901,7 +904,7 @@ export default function CommunityFeedScreen() {
           style={{
             backgroundColor: WEB_THEME.card,
             borderRadius: 20,
-            padding: 20,
+            padding: isMobile ? 14 : 20,
             borderWidth: 1,
             borderColor: Platform.OS === 'web' ? 'rgba(15, 76, 92, 0.08)' : 'rgba(27,36,32,0.08)',
             boxShadow: Platform.OS === 'web' ? ('0 4px 16px rgba(15, 76, 92, 0.04)' as any) : undefined,
@@ -959,9 +962,11 @@ export default function CommunityFeedScreen() {
                 paddingVertical: 8,
                 borderWidth: 1,
                 borderColor: '#E5EAE7',
-                minWidth: 260,
-                flex: 1,
-                maxWidth: 400,
+                minWidth: isMobile ? 0 : 260,
+                minHeight: 44,
+                width: isMobile ? '100%' : undefined,
+                flex: isMobile ? undefined : 1,
+                maxWidth: isMobile ? undefined : 400,
               }}
             >
               <Search size={16} color="#6E7B70" />
@@ -970,7 +975,8 @@ export default function CommunityFeedScreen() {
                 onChangeText={setSearchQuery}
                 placeholder="Tìm tên địa điểm, món ăn, tỉnh thành..."
                 placeholderTextColor="#94A3B8"
-                style={{ flex: 1, fontSize: 13, color: BRAND_COLORS.text }}
+                accessibilityLabel="Tìm bài viết"
+                style={{ flex: 1, minWidth: 0, fontSize: isMobile ? 16 : 13, color: BRAND_COLORS.text }}
               />
               {searchQuery ? (
                 <Pressable onPress={() => setSearchQuery('')} style={{ padding: 2 }}>

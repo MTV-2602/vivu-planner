@@ -277,9 +277,10 @@ export default function TripDetail() {
   const userIdRef = useRef(user?.id);
   userIdRef.current = user?.id;
   const [workspaceKey, setWorkspaceKey] = useState(0);
-  const [showRouteMap, setShowRouteMap] = useState(true);
+  const [showRouteMap, setShowRouteMap] = useState(() => !isMobile);
   const [showTimeline, setShowTimeline] = useState(true);
-  const [showTripActions, setShowTripActions] = useState(true);
+  const [showTripActions, setShowTripActions] = useState(() => !isMobile);
+  const [isCalendarDragging, setIsCalendarDragging] = useState(false);
   const routeMapViewports = useRef<Record<string, RouteMapViewport>>({});
   const [lockedItems, setLockedItems] = useState<Record<string, string>>({});
 
@@ -1207,7 +1208,7 @@ export default function TripDetail() {
   ];
   const ITEM_TYPE_OPTIONS = Object.entries(ITEM_TYPE_LABELS).map(([value, label]) => ({ value, label }));
   const tripActions = (
-    <View className="w-full max-w-[180px] gap-2">
+    <View className="w-full gap-2" style={isMobile ? undefined : { maxWidth: 180 }}>
       {!isTripPro && (
         <Pressable
           onPress={handleUpgradeTripToPro}
@@ -1326,6 +1327,7 @@ export default function TripDetail() {
     >
       <View className="no-print flex-1">
         <ScrollView
+          scrollEnabled={!isCalendarDragging}
           ref={scrollRef}
           className="flex-1"
           nestedScrollEnabled={true}
@@ -1566,7 +1568,7 @@ export default function TripDetail() {
           </View>
 
           {/* AI Pro VIP Exclusive Callout Banner */}
-          {Boolean(trip.preferences?.is_ai_pro || (trip as any).is_ai_pro || trip.preferences?.ai_tier === 'pro') && (
+          {!isMobile && Boolean(trip.preferences?.is_ai_pro || (trip as any).is_ai_pro || trip.preferences?.ai_tier === 'pro') && (
             <View style={{
               backgroundColor: '#FFFDF5',
               borderColor: '#FCD34D',
@@ -1659,6 +1661,7 @@ export default function TripDetail() {
               onToggleTimeline={() => setShowTimeline(visible => !visible)}
               showTripActions={showTripActions}
               onToggleTripActions={() => setShowTripActions(visible => !visible)}
+              onTouchDragChange={setIsCalendarDragging}
               tripActions={tripActions}
               routeMapViewports={routeMapViewports}
               isUserPro={canUseProFeatures}

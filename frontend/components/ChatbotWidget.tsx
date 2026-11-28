@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { MessageSquare, Send, Sparkles, X, Bot, User } from 'lucide-react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { usePathname } from 'expo-router';
 import { useChatbot } from '../context/ChatbotContext';
 import { api } from '../lib/api';
 import { BRAND_COLORS } from '../constants';
@@ -21,6 +22,8 @@ export function ChatbotWidget() {
   const currentTripId = useRef(tripId);
   currentTripId.current = tripId;
   const { width: w, height: h } = useWindowDimensions();
+  const compact = w < 768;
+  const isTripCreation = usePathname() === '/chuyen-di/moi';
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -134,15 +137,17 @@ export function ChatbotWidget() {
     return (
       <Pressable
         testID="chatbot-floating-btn"
+        accessibilityRole="button"
+        accessibilityLabel="Mở trợ lý ViVu"
         onPress={() => setIsOpen(true)}
         className="bg-brand-accent items-center justify-center shadow-lg"
         style={{
-          width: 56,
-          height: 56,
+          width: compact ? 48 : 56,
+          height: compact ? 48 : 56,
           borderRadius: 28,
           position: 'absolute',
-          bottom: 24 + insets.bottom,
-          right: 24,
+          bottom: (compact && isTripCreation ? 124 : compact ? 16 : 24) + insets.bottom,
+          right: compact ? 14 : 24,
           zIndex: 1000,
           shadowColor: '#000',
           shadowOffset: { width: 0, height: 4 },
