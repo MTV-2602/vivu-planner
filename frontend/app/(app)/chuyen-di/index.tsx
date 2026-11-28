@@ -615,7 +615,7 @@ export default function Dashboard() {
               className="text-xs sm:text-sm"
               style={{ color: '#5A6E65' }}
             >
-              Quản lý và tạo lịch trình du lịch cá nhân hóa bằng AI
+              Quản lý và tạo lịch trình du lịch cá nhân hóa
             </Text>
           </View>
 
