@@ -1,3 +1,4 @@
+import { formatPlaceCost, formatPlacePrice } from '../map/PlacePopup';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { View, Text, Pressable, Platform, ScrollView, TextInput, useWindowDimensions, Linking, KeyboardAvoidingView, Modal } from 'react-native';
 
@@ -30,7 +31,6 @@ import {
   DollarSign,
   TrendingUp,
   AlertTriangle,
-  CheckCircle2,
   Sparkles,
   ShoppingBag,
   X,
@@ -57,7 +57,7 @@ export interface CalendarEventItem {
   address?: string;
   lat?: number;
   lng?: number;
-  cost: number;
+  cost: number | null;
   dayNumber: number;
   startHour: number; // 0..23
   startMinute: number; // 0..59
@@ -71,7 +71,7 @@ export interface CalendarEventItem {
   location_verified?: boolean;
   coordinate_source?: string;
   opening_hours?: string;
-  original_price?: number;
+  original_price?: number | string | null;
 }
 
 export interface StandbyPlaceItem {
@@ -81,7 +81,7 @@ export interface StandbyPlaceItem {
   address?: string;
   lat?: number;
   lng?: number;
-  cost: number;
+  cost: number | null;
   suggestedDuration?: number;
   partner_id?: string;
   is_partner?: boolean;
@@ -91,7 +91,7 @@ export interface StandbyPlaceItem {
   location_verified?: boolean;
   coordinate_source?: string;
   opening_hours?: string;
-  original_price?: number;
+  original_price?: number | string | null;
 }
 
 export interface ExpenseLogEditHistoryEntry {
@@ -285,7 +285,6 @@ export interface GoogleCalendarWorkspaceProps {
   standbyPlaces?: StandbyPlaceItem[];
   onEventsChange?: (events: CalendarEventItem[]) => void;
   onStandbyChange?: (standby: StandbyPlaceItem[]) => void;
-  onSave?: (events: CalendarEventItem[], totalCost: number) => void;
   readOnly?: boolean;
   isDetailPage?: boolean;
   isUserPro?: boolean;
@@ -376,7 +375,6 @@ export default function GoogleCalendarWorkspace({
   standbyPlaces: propStandbyPlaces,
   onEventsChange,
   onStandbyChange,
-  onSave,
   readOnly = false,
   isDetailPage = false,
   isUserPro = true,
@@ -402,7 +400,6 @@ export default function GoogleCalendarWorkspace({
 
   const [activeDay, setActiveDay] = useState(1);
   const [wholeTripBudget, setWholeTripBudget] = useState(false);
-  const [budgetDisplay, setBudgetDisplay] = useState<'plan' | 'spent' | 'remaining'>('plan');
   const [daysCount, setDaysCount] = useState(propDaysCount);
   const [showCartInDetail, setShowCartInDetail] = useState(false);
 
@@ -431,7 +428,7 @@ export default function GoogleCalendarWorkspace({
           address: p.address,
           lat: p.lat,
           lng: p.lng,
-          cost: p.estimated_cost || 50000,
+          cost: p.estimated_cost ?? null,
           suggestedDuration: 90,
         }));
       } else {
@@ -488,7 +485,7 @@ export default function GoogleCalendarWorkspace({
           list
             .map(
               (e) =>
-                `${e.placeId || e.id}-${e.dayNumber}-${e.startHour}-${e.startMinute}-${e.durationMinutes}-${e.cost}`
+                `${e.id}-${e.dayNumber}-${e.startHour}-${e.startMinute}-${e.durationMinutes}-${e.cost}`
             )
             .sort()
             .join('|');
@@ -908,106 +905,34 @@ export default function GoogleCalendarWorkspace({
     return () => cancelAnimationFrame(frame);
   }, [activeDay, mobileTimeFilter, firstTimelineMinute]);
 
-  // Kế hoạch ngân sách phân bổ theo danh mục: ăn, cf, nghỉ ngơi, vui chơi, khác, tổng
-  const plannedBudget = useMemo(() => {
-    const total = Number(totalBudget) || 5000000;
-    if (budgetBreakdown) {
-      const food = Number(budgetBreakdown.dining ?? budgetBreakdown.food ?? Math.round(total * 0.25));
-      const cafe = Number(budgetBreakdown.cafe ?? Math.round(total * 0.10));
-      const hotel = Number(budgetBreakdown.accommodation ?? budgetBreakdown.hotel ?? Math.round(total * 0.30));
-      const attraction = Number(budgetBreakdown.entertainment ?? Math.round(total * 0.15));
-      const other = Number(budgetBreakdown.transport ?? budgetBreakdown.other ?? Math.round(total * 0.20));
-      return {
-        dining: food,
-        cafe: cafe,
-        hotel: hotel,
-        attraction: attraction,
-        other: other,
-        total: total,
-      };
-    }
-    return {
-      dining: Math.round(total * 0.25),
-      cafe: Math.round(total * 0.10),
-      hotel: Math.round(total * 0.30),
-      attraction: Math.round(total * 0.15),
-      other: Math.round(total * 0.20),
-      total: total,
-    };
-  }, [totalBudget, budgetBreakdown]);
-
-  const budgetStrip = useMemo(() => {
+  const budgetSummary = useMemo(() => {
     const scopeEvents = wholeTripBudget ? events : currentDayEvents;
-    const scopeLogs = wholeTripBudget ? expenseLogs : expenseLogs.filter((log) => Number(log.dayNumber) === activeDay);
-    const planned = { dining: 0, cafe: 0, hotel: 0, attraction: 0, other: 0 };
-    scopeEvents.forEach((event) => { planned[autoClassifyCategory(event.category, event.title).key] += Number(event.cost) || 0; });
-    const spent = { dining: 0, cafe: 0, hotel: 0, attraction: 0, other: 0 };
-    scopeLogs.forEach((log) => { spent[log.category] += Number(log.amount) || 0; });
-    const plan = wholeTripBudget ? plannedBudget : planned;
-    const categories = [
-      ['dining', 'Ăn uống'], ['cafe', 'Cà phê'], ['other', 'Di chuyển & khác'],
-      ['hotel', 'Lưu trú'], ['attraction', 'Vui chơi'],
+    const scopeLogs = wholeTripBudget ? expenseLogs : expenseLogs.filter(log => Number(log.dayNumber) === activeDay);
+    const columns = [
+      ['dining', 'Ăn uống', budgetBreakdown?.dining ?? budgetBreakdown?.food],
+      ['cafe', 'Cà phê', budgetBreakdown?.cafe],
+      ['hotel', 'Lưu trú', budgetBreakdown?.accommodation ?? budgetBreakdown?.hotel],
+      ['attraction', 'Vui chơi', budgetBreakdown?.entertainment],
+      ['other', 'Di chuyển & khác', budgetBreakdown?.transport ?? budgetBreakdown?.other],
     ] as const;
-    const entries = categories.map(([key, label]) => ({ key, label,
-      amount: budgetDisplay === 'plan' ? plan[key] : budgetDisplay === 'spent' ? spent[key] : plan[key] - spent[key],
-    }));
-    return [{ key: 'total', label: 'Tổng', amount: entries.reduce((sum, item) => sum + item.amount, 0) }, ...entries];
-  }, [activeDay, budgetDisplay, currentDayEvents, events, expenseLogs, plannedBudget, wholeTripBudget]);
-
-  // Bảng ngân sách ma trận Excel theo chuẩn 5 hạng mục: ăn, cf, nghỉ ngơi, vui chơi, khác, tổng
-  const budgetStats = useMemo(() => {
-    const totalScheduled = events.reduce((sum, ev) => sum + (Number(ev.cost) || 0), 0);
-    const dayScheduled = currentDayEvents.reduce((sum, ev) => sum + (Number(ev.cost) || 0), 0);
-    const remaining = (Number(totalBudget) || 0) - totalScheduled;
-
-    const estimated = {
-      dining: 0,
-      cafe: 0,
-      hotel: 0,
-      attraction: 0,
-      other: 0,
-      total: totalScheduled,
-    };
-
-    events.forEach((ev) => {
-      const c = (ev.category || '').toLowerCase();
-      if (c === 'dining' || c.includes('ăn') || c.includes('food')) {
-        estimated.dining += Number(ev.cost) || 0;
-      } else if (
-        c === 'cafe' || c === 'coffee' ||
-        c.includes('cà phê') || c.includes('cafe') || c.includes('coffee') || c.includes('cf') || c.includes('trà') ||
-        (ev.title || '').toLowerCase().includes('cà phê') ||
-        (ev.title || '').toLowerCase().includes('cafe') ||
-        (ev.title || '').toLowerCase().includes('coffee')
-      ) {
-        estimated.cafe += Number(ev.cost) || 0;
-      } else if (c === 'hotel' || c === 'accommodation' || c.includes('khách sạn') || c.includes('nghỉ') || c.includes('homestay') || c.includes('resort')) {
-        estimated.hotel += Number(ev.cost) || 0;
-      } else if (c === 'attraction' || c === 'experience' || c.includes('chơi') || c.includes('tham quan') || c.includes('vé')) {
-        estimated.attraction += Number(ev.cost) || 0;
-      } else {
-        estimated.other += Number(ev.cost) || 0;
-      }
+    const categories = columns.map(([key, label, allocation]) => {
+      const items = scopeEvents.filter(event => autoClassifyCategory(event.category, event.title).key === key);
+      return {
+        key, label,
+        planned: wholeTripBudget ? allocation ?? null : null,
+        estimate: items.reduce((sum, item) => sum + (item.cost ?? 0), 0),
+        unknown: items.filter(item => item.cost == null).length,
+        spent: scopeLogs.filter(log => log.category === key).reduce((sum, log) => sum + log.amount, 0),
+      };
     });
-
-    const remainingByCategory = {
-      dining: plannedBudget.dining - estimated.dining,
-      cafe: plannedBudget.cafe - estimated.cafe,
-      hotel: plannedBudget.hotel - estimated.hotel,
-      attraction: plannedBudget.attraction - estimated.attraction,
-      other: plannedBudget.other - estimated.other,
-      total: remaining,
-    };
-
     return {
-      totalScheduled,
-      dayScheduled,
-      remaining,
-      percentUsed: Math.min(100, Math.round((totalScheduled / (Number(totalBudget) || 1)) * 100)),
-      estimated,
-      remainingByCategory,
+      categories,
+      planned: wholeTripBudget ? totalBudget ?? null : null,
+      estimate: categories.reduce((sum, category) => sum + category.estimate, 0),
+      spent: categories.reduce((sum, category) => sum + category.spent, 0),
+      unknown: categories.reduce((sum, category) => sum + category.unknown, 0),
     };
-  }, [events, currentDayEvents, totalBudget, plannedBudget]);
+  }, [activeDay, budgetBreakdown, currentDayEvents, events, expenseLogs, totalBudget, wholeTripBudget]);
 
   // Tổng tiền thực tế đã dùng từ 5 hạng mục
   const totalActual = useMemo(() => {
@@ -1020,29 +945,6 @@ export default function GoogleCalendarWorkspace({
     );
   }, [actualExpenses]);
 
-  // Số tiền còn lại: tính theo số thực tế đã dùng (nếu có chi tiêu thực tế), hoặc theo dự toán ước tính
-  const effectiveRemaining = useMemo(() => {
-    if (totalActual > 0) {
-      return {
-        isActual: true,
-        dining: plannedBudget.dining - (actualExpenses.dining || 0),
-        cafe: plannedBudget.cafe - (actualExpenses.cafe || 0),
-        hotel: plannedBudget.hotel - (actualExpenses.hotel || 0),
-        attraction: plannedBudget.attraction - (actualExpenses.attraction || 0),
-        other: plannedBudget.other - (actualExpenses.other || 0),
-        total: plannedBudget.total - totalActual,
-      };
-    }
-    return {
-      isActual: false,
-      dining: budgetStats.remainingByCategory.dining,
-      cafe: budgetStats.remainingByCategory.cafe,
-      hotel: budgetStats.remainingByCategory.hotel,
-      attraction: budgetStats.remainingByCategory.attraction,
-      other: budgetStats.remainingByCategory.other,
-      total: budgetStats.remaining,
-    };
-  }, [totalActual, plannedBudget, actualExpenses, budgetStats]);
 
   // Mở modal thêm chi tiêu cho một ngày cụ thể (hoặc một sự kiện cụ thể)
   const openAddExpenseModal = (
@@ -1144,7 +1046,7 @@ export default function GoogleCalendarWorkspace({
         setCustomPlaceName(ev.title);
         const autoCat = autoClassifyCategory(ev.category, ev.title);
         setManualCategory(autoCat.key);
-        if (!expenseAmountInput && ev.cost) {
+        if (!expenseAmountInput && ev.cost != null) {
           setExpenseAmountInput(String(ev.cost));
         }
       }
@@ -1287,7 +1189,6 @@ export default function GoogleCalendarWorkspace({
       }
     }
 
-    setBudgetDisplay('spent');
     setExpenseModalOpen(false);
     setEditingLogId(null);
   };
@@ -1441,7 +1342,7 @@ export default function GoogleCalendarWorkspace({
           address: h.address,
           lat: h.lat,
           lng: h.lng,
-          cost: (Number(h.cost) || 0) * nightsCount,
+          cost: h.cost == null ? null : h.cost * nightsCount,
           dayNumber: 1,
           startHour: 14,
           startMinute: 0,
@@ -1484,10 +1385,32 @@ export default function GoogleCalendarWorkspace({
       });
     });
 
-    setEvents(newEvents);
+    const previousByPlace = new Map(eventsRef.current.map(event => [event.placeId || event.id, event]));
+    const nextEvents = newEvents.map(event => {
+      const previous = previousByPlace.get(event.placeId || event.id);
+      const durationMinutes = Math.min(event.durationMinutes, MINUTES_PER_DAY - eventStart(event));
+      if (!previous) return { ...event, durationMinutes };
+      return {
+        ...previous, dayNumber: event.dayNumber, startHour: event.startHour,
+        startMinute: event.startMinute, durationMinutes,
+      };
+    });
+    eventsRef.current = nextEvents;
+    standbyListRef.current = [];
+    setEvents(nextEvents);
     setStandbyList([]);
-    notifyChanges(newEvents, []);
-    showToast('✓ AI đã tối ưu hóa lộ trình và phân bổ lịch trình thông minh!', 3500);
+    onEventsChange?.(nextEvents);
+    notifyChanges(nextEvents, []);
+    for (const event of nextEvents) {
+      const previous = previousByPlace.get(event.placeId || event.id);
+      if (!previous) {
+        onEventDelta?.({ type: 'assign_standby', event, placeId: event.placeId || event.id, timestamp: Date.now() });
+      } else if (previous.dayNumber !== event.dayNumber || eventStart(previous) !== eventStart(event) || previous.durationMinutes !== event.durationMinutes) {
+        onEventDelta?.({ type: 'move_event', eventId: event.id, placeId: event.placeId, dayNumber: event.dayNumber,
+          startHour: event.startHour, startMinute: event.startMinute, durationMinutes: event.durationMinutes, timestamp: Date.now() });
+      }
+    }
+    showToast('✓ Đã xếp lại lịch theo khoảng cách.', 3500);
   };
 
   // Tọa độ trung tâm thành phố
@@ -1801,7 +1724,7 @@ export default function GoogleCalendarWorkspace({
               address: p.address || '',
               lat: p.lat,
               lng: p.lng,
-              cost: p.estimated_cost || p.cost || 50000,
+              cost: p.estimated_cost ?? p.cost ?? null,
               suggestedDuration: p.suggestedDuration || 90,
               time: p.suggested_time || p.time || '10:00 - 11:30',
               image: p.image_url || p.image || null,
@@ -1830,7 +1753,7 @@ export default function GoogleCalendarWorkspace({
           address: p.address,
           lat: p.lat,
           lng: p.lng,
-          cost: p.estimated_cost || 50000,
+          cost: p.estimated_cost ?? null,
           suggestedDuration: 90,
         }));
       if (more.length > 0) {
@@ -2228,15 +2151,15 @@ export default function GoogleCalendarWorkspace({
       }).addTo(map);
     });
 
-    const dayPlaces = ${JSON.stringify(dayPlaces)};
-    const standbyList = ${JSON.stringify(standbyCoords)};
+    const dayPlaces = ${JSON.stringify(dayPlaces.map(place => ({ ...place, displayPrice: formatPlacePrice({ estimated_cost: place.cost, original_price: place.original_price, i18n: place.i18n }) }))).replace(/</g, '\\u003c')};
+    const standbyList = ${JSON.stringify(standbyCoords.map(place => ({ ...place, displayPrice: formatPlacePrice({ estimated_cost: place.cost, original_price: place.original_price, i18n: place.i18n }) }))).replace(/</g, '\\u003c')};
     const bounds = L.latLngBounds([]);
 
     // 1. Cắm Markers các điểm của Ngày ${activeDay} theo thứ tự 1, 2, 3...
     dayPlaces.forEach((p, idx) => {
       bounds.extend([p.lat, p.lng]);
       const orderNum = idx + 1;
-      const timeStr = (p.startHour < 10 ? '0' + p.startHour : p.startHour) + ':00';
+      const timeStr = String(p.startHour).padStart(2, '0') + ':' + String(p.startMinute || 0).padStart(2, '0');
 
       const pinHtml = \`
         <div class="gmap-pin-container" onclick="parent.postMessage({ type: 'MAP_SELECT_EVENT', eventId: '\${p.id}' }, '*')">
@@ -2256,7 +2179,7 @@ export default function GoogleCalendarWorkspace({
         popupAnchor: [0, -50]
       });
 
-      const costStr = Number(p.cost || 0).toLocaleString('vi-VN') + 'đ';
+      const costStr = p.displayPrice;
       L.marker([p.lat, p.lng], { icon })
         .addTo(map)
         .bindPopup(\`
@@ -2288,7 +2211,7 @@ export default function GoogleCalendarWorkspace({
         popupAnchor: [0, -14]
       });
 
-      const costStr = Number(s.cost || 0).toLocaleString('vi-VN') + 'đ';
+      const costStr = s.displayPrice;
       L.marker([s.lat, s.lng], { icon })
         .addTo(map)
         .bindPopup(\`
@@ -2453,99 +2376,6 @@ export default function GoogleCalendarWorkspace({
           </View>
         </View>
 
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            width: isDesktop ? undefined : '100%',
-          }}
-        >
-          {onSave && (
-            !isUserPro ? (
-              isOwner ? (
-                <Pressable
-                  testID="btn-upgrade-pro-save"
-                  onPress={onUpgradePro}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    backgroundColor: '#D4A017',
-                    paddingHorizontal: 16,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    cursor: 'pointer' as any,
-                  }}
-                >
-                  <Crown size={15} color="#FFFFFF" />
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
-                    Nâng cấp PRO để lưu thay đổi
-                  </Text>
-                </Pressable>
-              ) : (
-                <View
-                  testID="btn-save-calendar-member-disabled"
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    backgroundColor: '#E5E7EB',
-                    paddingHorizontal: 16,
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    opacity: 0.85,
-                  }}
-                >
-                  <Clock size={16} color="#6B7280" />
-                  <Text style={{ color: '#4B5563', fontSize: 12, fontWeight: '700' }}>
-                    ⏳ Chờ trưởng nhóm chốt & lưu chuyến đi
-                  </Text>
-                </View>
-              )
-            ) : (readOnly || (!isDetailPage && !isOwner)) ? (
-              <View
-                testID="btn-save-calendar-member-disabled"
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  backgroundColor: '#E5E7EB',
-                  paddingHorizontal: 16,
-                  paddingVertical: 9,
-                  borderRadius: 10,
-                  opacity: 0.85,
-                }}
-              >
-                <Clock size={16} color="#6B7280" />
-                <Text style={{ color: '#4B5563', fontSize: 12, fontWeight: '700' }}>
-                  {readOnly && isOwner ? '👁️ Chế độ chỉ xem' : '⏳ Chờ trưởng nhóm chốt & lưu chuyến đi'}
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                testID="btn-save-calendar-workspace"
-                onPress={() => onSave(events, budgetStats.totalScheduled)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  backgroundColor: '#0c77b0',
-                  paddingHorizontal: 16,
-                  paddingVertical: 9,
-                  borderRadius: 10,
-                  cursor: 'pointer' as any,
-                }}
-              >
-                <CheckCircle2 size={16} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
-                  ✓ Hoàn tất & Lưu chuyến đi
-                </Text>
-              </Pressable>
-            )
-          )}
-        </View>
       </View>
 
       {/* Day Tabs Bar */}
@@ -2594,7 +2424,7 @@ export default function GoogleCalendarWorkspace({
                   borderStyle: isHoveredTab ? 'dashed' : 'solid',
                   borderColor: isHoveredTab ? '#1A73E8' : isActive ? '#1A73E8' : 'rgba(27,36,32,0.08)',
                   paddingLeft: 12,
-                  paddingRight: daysCount > 1 && !readOnly ? 6 : 12,
+                  paddingRight: !isDetailPage && daysCount > 1 && !readOnly ? 6 : 12,
                   paddingVertical: 7,
                 }}
               >
@@ -2614,7 +2444,7 @@ export default function GoogleCalendarWorkspace({
                   </Text>
                 </Pressable>
 
-                {daysCount > 1 && !readOnly && (
+                {!isDetailPage && daysCount > 1 && !readOnly && (
                   <Pressable
                     onPress={() => handleRemoveDay(dNum)}
                     style={{
@@ -2632,7 +2462,7 @@ export default function GoogleCalendarWorkspace({
             );
           })}
 
-          {!readOnly && (
+          {!isDetailPage && !readOnly && (
             <Pressable
               testID="btn-add-day-workspace"
               onPress={handleAddDay}
@@ -2658,27 +2488,32 @@ export default function GoogleCalendarWorkspace({
       </View>
 
       {isDetailPage && (
-        <View testID="trip-budget-strip" style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8, backgroundColor: '#E8F3F7' }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            {([
-              ['plan', 'Dự định'], ['spent', 'Đã chi'], ['remaining', 'Còn lại'],
-            ] as const).map(([value, label]) => (
-              <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: budgetDisplay === value }}
-                onPress={() => setBudgetDisplay(value)}
-                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
-                  backgroundColor: budgetDisplay === value ? '#0F4C5C' : '#FFFFFF' }}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: budgetDisplay === value ? '#FFFFFF' : '#0F4C5C' }}>{label}</Text>
+        <View testID="trip-budget-summary" style={{ padding: 12, gap: 8, backgroundColor: '#E8F3F7' }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <Text style={{ fontWeight: '800', color: '#0F4C5C' }}>
+              Ngân sách · {wholeTripBudget ? 'Cả chuyến' : 'Ngày ' + activeDay}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {canEditBudget !== false && (
+                <Pressable testID="btn-record-expense-header" accessibilityRole="button" onPress={() => openAddExpenseModal(activeDay)}
+                  style={{ padding: 7, borderRadius: 8, backgroundColor: '#137333' }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>+ Ghi chi tiêu</Text>
+                </Pressable>
+              )}
+              <Pressable testID="btn-open-expense-logs-header" accessibilityRole="button" onPress={() => setShowExpenseLogModal(true)}
+                style={{ padding: 7, borderRadius: 8, backgroundColor: '#FFFFFF' }}>
+                <Text style={{ color: '#0F4C5C', fontSize: 12, fontWeight: '700' }}>Nhật ký ({expenseLogs.length})</Text>
               </Pressable>
-            ))}
+            </View>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {budgetStrip.map(({ key, label, amount }) => (
-              <View key={key} style={{ minWidth: 110, padding: 10, borderRadius: 10,
-                backgroundColor: key === 'total' ? '#0F4C5C' : '#FFFFFF' }}>
-                <Text style={{ fontSize: 11, color: key === 'total' ? '#FFFFFF' : '#465B52' }}>{label}</Text>
-                <Text testID={'trip-budget-' + key} style={{ fontSize: 14, fontWeight: '800', color: key === 'total' ? '#FFFFFF' : '#0F4C5C' }}>
-                  {amount.toLocaleString('vi-VN')} đ
-                </Text>
+          <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+            {[{ key: 'total', label: 'Tổng', ...budgetSummary }, ...budgetSummary.categories].map(row => (
+              <View key={row.key} style={{ minWidth: 132, padding: 8, borderRadius: 8, backgroundColor: '#FFFFFF', gap: 2 }}>
+                <Text style={{ color: '#0F4C5C', fontWeight: '800', fontSize: 12 }}>{row.label}</Text>
+                {wholeTripBudget && <Text style={{ fontSize: 11 }}>Dự kiến {row.planned == null ? '—' : formatPlaceCost(row.planned)}</Text>}
+                <Text style={{ fontSize: 11 }}>Ước tính {row.unknown && !row.estimate ? '—' : formatPlaceCost(row.estimate)}{row.unknown ? ' · thiếu ' + row.unknown : ''}</Text>
+                <Text style={{ fontSize: 11 }}>Đã chi {formatPlaceCost(row.spent)}</Text>
+                {wholeTripBudget && row.planned != null && <Text style={{ fontSize: 11 }}>Còn lại {formatPlaceCost(row.planned - row.spent)}</Text>}
               </View>
             ))}
           </ScrollView>
@@ -3195,7 +3030,7 @@ export default function GoogleCalendarWorkspace({
                             </View>
                           )}
                           <Text style={{ fontSize: 11, fontWeight: '800', color: '#137333' }}>
-                            {new Intl.NumberFormat('vi-VN').format(item.cost || 0)} đ
+                            {formatPlacePrice({ estimated_cost: item.cost, original_price: item.original_price, i18n: item.i18n })}
                           </Text>
                         </View>
                         <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }} numberOfLines={1}>
@@ -3507,7 +3342,7 @@ export default function GoogleCalendarWorkspace({
                             )}
                           </View>
                           <Text numberOfLines={1} style={{ fontSize: 10, color: colors.text, fontWeight: '600' }}>
-                            {startTime} – {endTime} · {Number(event.cost).toLocaleString('vi-VN')}đ
+                            {startTime} – {endTime} · {formatPlaceCost(event.cost)}
                           </Text>
                           {height >= 58 && canEditBudget !== false && (
                             <Pressable
@@ -3931,7 +3766,7 @@ export default function GoogleCalendarWorkspace({
                             )}
 
                             <Text style={{ fontSize: 10, fontWeight: '800', color: '#137333' }}>
-                              {Number(item.cost).toLocaleString('vi-VN')}đ
+                              {formatPlacePrice({ estimated_cost: item.cost, original_price: item.original_price, i18n: item.i18n })}
                             </Text>
                           </View>
 
@@ -4062,477 +3897,6 @@ export default function GoogleCalendarWorkspace({
                 )}
               </View>
             )}
-
-            {/* 2. BẢNG NGÂN SÁCH MA TRẬN (5 HẠNG MỤC: ĂN, CF, NGHỈ NGƠI, VUI CHƠI, KHÁC, TỔNG) */}
-            <View testID="budget-matrix-container" style={{ gap: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, flexWrap: 'wrap', gap: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <DollarSign size={15} color="#137333" />
-                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#1B2420' }}>
-                    Bảng Quản lý & Đối soát Ngân sách
-                  </Text>
-                  <View
-                    testID="budget-note-travelers"
-                    style={{
-                      backgroundColor: '#E6F4EA',
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: '#CEEAD6',
-                    }}
-                  >
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#137333' }}>
-                      👥 {travelerCount || 1} người{travelerCount > 1 ? ` · ${Math.max(1, Math.ceil((travelerCount || 1) / 2))} phòng` : ''}
-                    </Text>
-                  </View>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  {canEditBudget !== false && (
-                    <Pressable
-                      testID="btn-record-expense-header"
-                      onPress={() => openAddExpenseModal(activeDay)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 5,
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: 8,
-                        backgroundColor: '#137333',
-                        cursor: 'pointer' as any,
-                      }}
-                    >
-                      <Plus size={13} color="#FFFFFF" />
-                      <Text style={{ fontSize: 11, fontWeight: '800', color: '#FFFFFF' }}>
-                        Ghi chi tiêu theo ngày
-                      </Text>
-                    </Pressable>
-                  )}
-
-                  <Pressable
-                    testID="btn-open-expense-logs-header"
-                    onPress={() => setShowExpenseLogModal(true)}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 5,
-                      paddingHorizontal: 9,
-                      paddingVertical: 5,
-                      borderRadius: 8,
-                      backgroundColor: expenseLogs.length > 0 ? '#E8F0FE' : '#F1F3F4',
-                      borderWidth: 1,
-                      borderColor: expenseLogs.length > 0 ? '#C2E7FF' : 'rgba(27,36,32,0.08)',
-                      cursor: 'pointer' as any,
-                    }}
-                  >
-                    <Clock size={12} color={expenseLogs.length > 0 ? '#1A73E8' : '#5F6368'} />
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: expenseLogs.length > 0 ? '#1A73E8' : '#5F6368' }}>
-                      📋 Nhật ký & Sửa ({expenseLogs.length})
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {!isDesktop && (
-                <Text style={{ fontSize: 10, color: '#1A73E8', fontStyle: 'italic', marginBottom: 2, paddingHorizontal: 4 }}>
-                  👉 Vuốt ngang để xem chi tiết đầy đủ 7 cột bảng đối soát
-                </Text>
-              )}
-
-              <ScrollView
-                horizontal
-                nestedScrollEnabled={true}
-                showsHorizontalScrollIndicator={true}
-                contentContainerStyle={{ minWidth: isDesktop ? '100%' : 540 }}
-              >
-                <View
-                  style={{
-                    flex: 1,
-                    minWidth: isDesktop ? '100%' : 540,
-                    backgroundColor: '#FFFFFF',
-                    borderRadius: 16,
-                    borderWidth: 1,
-                    borderColor: 'rgba(27,36,32,0.12)',
-                    overflow: 'hidden',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.04)' as any,
-                  }}
-                >
-                {/* Header Excel Bar (Yellow #FFF275) */}
-                <View
-                  style={{
-                    backgroundColor: '#FFF275',
-                    flexDirection: 'row',
-                    borderBottomWidth: 1,
-                    borderBottomColor: '#E6D759',
-                    paddingVertical: 8,
-                  }}
-                >
-                  <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                    <Text style={{ fontSize: 11, fontWeight: '900', color: '#333333', textTransform: 'uppercase' }}>
-                      Chỉ số
-                    </Text>
-                    <Text style={{ fontSize: 9, color: '#666', marginTop: 1 }}>
-                      👥 {travelerCount || 1} người{travelerCount > 1 ? ` · ${Math.max(1, Math.ceil((travelerCount || 1) / 2))} phòng` : ''}
-                    </Text>
-                  </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#137333' }}>Ăn uống</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#B06000' }}>Cà phê</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#8430CE' }}>Nghỉ ngơi</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#1A73E8' }}>Vui chơi</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#5F6368' }}>Khác</Text>
-                </View>
-                <View
-                  style={{
-                    flex: 1.2,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: '#FDE24F',
-                    borderLeftWidth: 1,
-                    borderLeftColor: '#E6D759',
-                  }}
-                >
-                  <Text style={{ fontSize: 11, fontWeight: '900', color: '#202124' }}>Tổng</Text>
-                </View>
-              </View>
-
-              {/* Hàng 1: Dự định */}
-              <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.06)', paddingVertical: 7, backgroundColor: '#FAFAFA' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#5F6368' }}>Dự kiến</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.dining / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.cafe / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.hotel / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.attraction / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, color: '#3C4043' }}>{(plannedBudget.other / 1000).toLocaleString('vi-VN')}k</Text>
-                </View>
-                <View style={{ flex: 1.2, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(27,36,32,0.06)' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#202124' }}>
-                    {(plannedBudget.total / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-
-              {/* Hàng 2: Ước tính lịch trình */}
-              <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.06)', paddingVertical: 7, backgroundColor: '#FFFFFF' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Ước tính</Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.dining / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.cafe / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.hotel / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.attraction / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#202124' }}>
-                    {(budgetStats.estimated.other / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1.2, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(27,36,32,0.06)', backgroundColor: '#E8F0FE' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '900', color: '#1A73E8' }}>
-                    {(budgetStats.estimated.total / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-
-              {/* Hàng 3: Đã dùng (Người dùng nhập chi tiêu thực tế theo từng ngày & địa điểm) */}
-              <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.06)', paddingVertical: 7, backgroundColor: '#FFFFFF' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={{ fontSize: 10, fontWeight: '700', color: totalActual > 0 ? '#137333' : '#5F6368' }}>
-                    Đã chi
-                  </Text>
-                  <Pressable
-                    testID="btn-open-expense-logs-row"
-                    onPress={() => setShowExpenseLogModal(true)}
-                    style={{
-                      paddingHorizontal: 4,
-                      paddingVertical: 2,
-                      borderRadius: 4,
-                      backgroundColor: expenseLogs.length > 0 ? '#E8F0FE' : '#F1F3F4',
-                      cursor: 'pointer' as any,
-                    }}
-                    accessibilityLabel="Xem lịch sử ghi chép & sửa sai"
-                  >
-                    <Clock size={10} color={expenseLogs.length > 0 ? '#1A73E8' : '#80868B'} />
-                  </Pressable>
-                </View>
-
-                {/* Ăn */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-dining"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'dining') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.dining > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.dining > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.dining > 0 ? '800' : '600',
-                        color: actualExpenses.dining > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.dining > 0 ? `${(actualExpenses.dining / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Cafe */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-cafe"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'cafe') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.cafe > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.cafe > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.cafe > 0 ? '800' : '600',
-                        color: actualExpenses.cafe > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.cafe > 0 ? `${(actualExpenses.cafe / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Nghỉ ngơi */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-hotel"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'hotel') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.hotel > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.hotel > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.hotel > 0 ? '800' : '600',
-                        color: actualExpenses.hotel > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.hotel > 0 ? `${(actualExpenses.hotel / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Vui chơi */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-attraction"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'attraction') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.attraction > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.attraction > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.attraction > 0 ? '800' : '600',
-                        color: actualExpenses.attraction > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.attraction > 0 ? `${(actualExpenses.attraction / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Khác */}
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Pressable
-                    testID="btn-expense-other"
-                    disabled={canEditBudget === false}
-                    onPress={canEditBudget !== false ? () => openAddExpenseModal(activeDay, undefined, 'other') : undefined}
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: actualExpenses.other > 0 ? '#E6F4EA' : '#F8F9FA',
-                      borderWidth: 1,
-                      borderColor: actualExpenses.other > 0 ? '#A8DAB5' : '#E8EAED',
-                      cursor: (canEditBudget !== false ? 'pointer' : 'default') as any,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: actualExpenses.other > 0 ? '800' : '600',
-                        color: actualExpenses.other > 0 ? '#137333' : '#80868B',
-                      }}
-                    >
-                      {actualExpenses.other > 0 ? `${(actualExpenses.other / 1000).toLocaleString('vi-VN')}k` : (canEditBudget !== false ? '+ Ghi' : '-')}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Tổng đã dùng */}
-                <View style={{ flex: 1.2, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(27,36,32,0.06)', backgroundColor: totalActual > 0 ? '#E6F4EA' : '#FFFFFF' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '900', color: totalActual > 0 ? '#137333' : '#80868B' }}>
-                    {(totalActual / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-
-              {/* Hàng 4: Còn lại (Chênh lệch Dự kiến - Thực tế đã chi hoặc Ước tính) */}
-              <View style={{ flexDirection: 'row', paddingVertical: 7, backgroundColor: '#F8F9FA' }}>
-                <View style={{ width: 85, paddingHorizontal: 8, justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: effectiveRemaining.total >= 0 ? '#137333' : '#C5221F' }}>
-                    Còn lại{effectiveRemaining.isActual ? '*' : ''}
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.dining >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.dining / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.cafe >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.cafe / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.hotel >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.hotel / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.attraction >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.attraction / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: effectiveRemaining.other >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.other / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-                <View
-                  style={{
-                    flex: 1.2,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderLeftWidth: 1,
-                    borderLeftColor: 'rgba(27,36,32,0.06)',
-                    backgroundColor: effectiveRemaining.total >= 0 ? '#E6F4EA' : '#FCE8E6',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '900',
-                      color: effectiveRemaining.total >= 0 ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {(effectiveRemaining.total / 1000).toLocaleString('vi-VN')}k
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </ScrollView>
-            {effectiveRemaining.isActual && (
-              <Text style={{ fontSize: 9, color: '#137333', fontStyle: 'italic', paddingHorizontal: 4 }}>
-                *Số dư còn lại đang được tính theo chi phí thực tế đã dùng bạn đã ghi chép.
-              </Text>
-            )}
-            <Text style={{ fontSize: 9, color: '#5F6368', fontStyle: 'italic', paddingHorizontal: 4, marginTop: 3 }}>
-              💡 Ăn uống & vui chơi tính cho {travelerCount} người · Nghỉ ngơi tính theo phòng ({Math.ceil(travelerCount / 2)} phòng)
-            </Text>
-          </View>
 
             {/* ── MODAL GHI / SỬA CHI TIÊU THEO TỪNG NGÀY & ĐỊA ĐIỂM (TỰ ĐỘNG PHÂN LOẠI) ── */}
             <Modal
@@ -4725,7 +4089,7 @@ export default function GoogleCalendarWorkspace({
                                             {ev.title}
                                           </Text>
                                           <Text numberOfLines={1} style={{ fontSize: 9.5, color: '#5F6368' }}>
-                                            {formatCalendarTime(eventStart(ev))} · {Number(ev.cost || 0).toLocaleString('vi-VN')}đ
+                                            {formatCalendarTime(eventStart(ev))} · {formatPlaceCost(ev.cost)}
                                           </Text>
                                         </View>
                                       </View>

@@ -124,6 +124,7 @@ export default function Dashboard() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [showFamily, setShowFamily] = useState(false);
+  const [preferredPlanId, setPreferredPlanId] = useState<string>();
   useEffect(() => {
     if (annual_family === '1') setShowFamily(true);
   }, [annual_family]);
@@ -374,7 +375,7 @@ export default function Dashboard() {
                 const chip = formatHeaderChip(paymentStatus);
                 const isProUser = !!paymentStatus?.isPremium || (paymentStatus?.pro_credits || 0) > 0 || (paymentStatus?.monthly_credits || 0) > 0;
                 const remaining = paymentStatus?.remainingTrips ?? 0;
-                let mobileText = '✨ Free';
+                let mobileText = 'Lịch trình cũ';
                 if (remaining > 0) {
                   if (remaining >= 1000) {
                     mobileText = `👑 ${(remaining / 1000).toFixed(remaining % 1000 === 0 ? 0 : 1)}k`;
@@ -1027,10 +1028,11 @@ export default function Dashboard() {
         </View>
       </View>
     </ScrollView>
-    <AnnualFamilyModal visible={showFamily} onClose={() => setShowFamily(false)} onBuy={() => { setShowFamily(false); setShowPremiumModal(true); }} />
+    <AnnualFamilyModal visible={showFamily} onClose={() => setShowFamily(false)} onBuy={() => { setShowFamily(false); setPreferredPlanId('annual_family'); setShowPremiumModal(true); }} />
     <PremiumModal
       visible={showPremiumModal}
-      onClose={() => setShowPremiumModal(false)}
+      preferredPlanId={preferredPlanId}
+      onClose={() => { setShowPremiumModal(false); setPreferredPlanId(undefined); }}
       onActivated={() => {
         refetchStatus();
       }}

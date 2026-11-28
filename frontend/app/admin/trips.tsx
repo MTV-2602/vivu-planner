@@ -3,7 +3,6 @@ import { View, Text, ScrollView } from 'react-native';
 import {
   Compass,
   Sparkles,
-  Calendar,
   MapPin,
   Eye,
   Trash2,
@@ -277,15 +276,6 @@ export default function AdminTripsPage() {
             loading={isLoading}
           />
         </View>
-        <View className="min-w-[220px] flex-1">
-          <StatCard
-            label="Chuyến đi Miễn phí"
-            value={summary?.free ?? 0}
-            icon={<Calendar size={18} color="#2563EB" />}
-            iconBg="rgba(37, 99, 235, 0.1)"
-            loading={isLoading}
-          />
-        </View>
       </View>
 
       {/* 3. Main Card with Search, FilterChips, DataTable & Pagination */}
@@ -309,7 +299,6 @@ export default function AdminTripsPage() {
             options={[
               { value: 'all', label: 'Tất cả chuyến đi', count: summary?.total },
               { value: 'pro', label: 'Chuyến đi AI Pro', count: summary?.pro },
-              { value: 'free', label: 'Chuyến đi Miễn phí', count: summary?.free },
             ]}
             value={tripType}
             onChange={(val) => {

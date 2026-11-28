@@ -46,6 +46,7 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy }: {
     change.mutate(input);
   };
   const family = state.data;
+  const hasActiveFamily = Boolean(family?.expiresAt && Date.parse(family.expiresAt) > Date.now());
   const inviteLink = getSiteOrigin() + APP_ROUTES.TRIPS + '?annual_family=1';
 
   return (
@@ -64,11 +65,12 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy }: {
             {state.isError && <FamilyButton label="Thử tải lại nhóm" onPress={() => { void state.refetch(); }} />}
             {family?.expiresAt && (
               <Text className="text-sm text-brand-textSoft">
-                Pro không giới hạn đến {dateFormatter.format(new Date(family.expiresAt))}
+                {hasActiveFamily ? 'Pro không giới hạn đến' : 'Gói đã hết hạn ngày'} {dateFormatter.format(new Date(family.expiresAt))}
               </Text>
             )}
             {family?.role === 'owner' && (
               <>
+                <FamilyButton label="Gia hạn gói Gia Đình" onPress={onBuy} />
                 <Text className="text-sm font-bold text-brand-text">Thành viên ({1 + family.seats.length}/4 gồm chủ nhóm)</Text>
                 {family.seats.map((seat) => (
                   <View key={seat.id} className="flex-row justify-between items-center gap-3 rounded-lg bg-brand-bg p-3">
@@ -79,7 +81,7 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy }: {
                     <FamilyButton label={seat.accepted ? 'Gỡ' : 'Hủy mời'} disabled={change.isPending} onPress={() => apply({ action: 'remove', seatId: seat.id })} />
                   </View>
                 ))}
-                {family.seats.length < 3 && (
+                {hasActiveFamily && family.seats.length < 3 && (
                   <View className="gap-2">
                     <TextInput value={email} onChangeText={setEmail} placeholder="Email tài khoản ViVu" accessibilityLabel="Email tài khoản ViVu"
                       autoCapitalize="none" keyboardType="email-address" maxLength={254}
@@ -87,7 +89,7 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy }: {
                     <FamilyButton label="Mời thành viên" disabled={change.isPending || !email.trim()} onPress={() => apply({ action: 'invite', email: email.trim() })} />
                   </View>
                 )}
-                {family.seats.some((seat) => !seat.accepted) && (
+                {hasActiveFamily && family.seats.some((seat) => !seat.accepted) && (
                   <FamilyButton label="Chia sẻ liên kết tham gia" onPress={async () => {
                     try {
                       if (typeof navigator !== 'undefined' && navigator.clipboard) await navigator.clipboard.writeText(inviteLink);
@@ -107,14 +109,14 @@ export default function AnnualFamilyModal({ visible, onClose, onBuy }: {
               <View key={invitation.id} className="rounded-xl bg-brand-bg p-3 gap-2">
                 <Text className="text-sm font-bold text-brand-text">{invitation.ownerName || 'Chủ gói'} đã mời bạn vào nhóm Pro</Text>
                 <View className="flex-row flex-wrap gap-2">
-                  <FamilyButton label="Chấp nhận" disabled={change.isPending || Boolean(family.role)} onPress={() => apply({ action: 'accept', seatId: invitation.id })} />
+                  <FamilyButton label="Chấp nhận" disabled={change.isPending || hasActiveFamily} onPress={() => apply({ action: 'accept', seatId: invitation.id })} />
                   <FamilyButton label="Từ chối" disabled={change.isPending} onPress={() => apply({ action: 'decline', seatId: invitation.id })} />
                 </View>
               </View>
             ))}
             {family && !family.role && !family.invitations?.length && (
               <>
-                <Text className="text-sm text-brand-textSoft">Gói 210.000đ/năm cho chủ gói và tối đa 3 thành viên. Mỗi người lập chuyến Pro bằng tài khoản riêng.</Text>
+                <Text className="text-sm text-brand-textSoft">Gói năm cho chủ nhóm và tối đa 3 thành viên. Mỗi người lập chuyến Pro bằng tài khoản riêng.</Text>
                 <FamilyButton label="Xem gói năm" onPress={onBuy} />
               </>
             )}

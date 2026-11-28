@@ -6,6 +6,7 @@
       "maxDuration": 60
     }
   },
+  "crons": [{ "path": "/api/payment/pro-family/expiry-reminders", "schedule": "0 2 * * *" }],
   "rewrites": [
     {
       "source": "/api/(.*)",

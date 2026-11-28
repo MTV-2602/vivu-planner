@@ -15,7 +15,6 @@ import {
   PaymentMethod,
   isUserPremium,
   getProCredits,
-  getFreeQuota,
 } from '../../constants';
 
 import {
@@ -32,7 +31,7 @@ import {
   calculateNewCredits,
 } from './admin.helpers';
 
-import { getEffectiveAiConfig, saveAiGatewayConfig, testAiGatewayConnection } from '../ai/aiGateway.service';
+import { getEffectiveAiConfig, getFeatureAiProvider, saveAiGatewayConfig, testAiGatewayConnection } from '../ai/aiGateway.service';
 
 const router = Router();
 
@@ -748,11 +747,19 @@ router.get('/users', async (req: Request, res: Response) => {
     });
 
     const now = new Date();
+    const { data: activeFamilies } = await supabaseAdmin
+      .from('annual_pro_families').select('owner_id, expires_at, annual_pro_seats(member_id)').gt('expires_at', now.toISOString());
+    const annualByUser = new Map<string, string>();
+    for (const family of activeFamilies ?? []) {
+      annualByUser.set(family.owner_id, family.expires_at);
+      for (const seat of family.annual_pro_seats ?? []) {
+        if (seat.member_id) annualByUser.set(seat.member_id, family.expires_at);
+      }
+    }
 
     // Map item chuẩn hóa
     const allFormattedUsers = rawProfiles.map((p: any) => {
       const proCreditsInfo = getProCredits(p, now);
-      const freeQuota = getFreeQuota(p);
       const userSpent = spentMap.get(p.id) || { totalSpent: 0, ordersCount: 0 };
 
       return {
@@ -770,14 +777,12 @@ router.get('/users', async (req: Request, res: Response) => {
         rawMonthlyCredits: Number(p.monthly_credits ?? 0),
         monthlyRemainingDays: proCreditsInfo.monthlyRemainingDays,
         remainingTrips: proCreditsInfo.total,
+        annualUntil: annualByUser.get(p.id) ?? null,
         pro_credits: proCreditsInfo.proCredits,
         monthly_credits: proCreditsInfo.monthlyCredits,
         premium_until: proCreditsInfo.monthlyUntil,
         is_premium: proCreditsInfo.total > 0,
         pro_status: proCreditsInfo.total > 0 ? 'active' : 'inactive',
-        freeUsed: freeQuota.used,
-        freeTotal: freeQuota.total,
-        freeRemaining: freeQuota.remaining,
         tripsCount: tripCountMap.get(p.id) || 0,
         totalSpent: userSpent.totalSpent,
         ordersCount: userSpent.ordersCount,
@@ -787,8 +792,7 @@ router.get('/users', async (req: Request, res: Response) => {
     // Thống kê theo khoảng ngày đăng ký, trước khi áp dụng tìm kiếm và nhóm tài khoản
     const summary = {
       total: allFormattedUsers.length,
-      pro: allFormattedUsers.filter((u) => u.remainingTrips > 0).length,
-      free: allFormattedUsers.filter((u) => u.remainingTrips === 0 && u.role !== UserRole.ADMIN).length,
+      pro: allFormattedUsers.filter((u) => u.remainingTrips > 0 || Boolean(u.annualUntil)).length,
       admins: allFormattedUsers.filter((u) => u.role === UserRole.ADMIN).length,
       banned: allFormattedUsers.filter((u) => u.bannedUntil && new Date(u.bannedUntil) > now).length,
     };
@@ -807,9 +811,7 @@ router.get('/users', async (req: Request, res: Response) => {
 
     // Áp dụng bộ lọc
     if (filter === 'pro') {
-      filtered = filtered.filter((u) => u.remainingTrips > 0);
-    } else if (filter === 'free') {
-      filtered = filtered.filter((u) => u.remainingTrips === 0 && u.role !== UserRole.ADMIN);
+      filtered = filtered.filter((u) => u.remainingTrips > 0 || Boolean(u.annualUntil));
     } else if (filter === 'admin') {
       filtered = filtered.filter((u) => u.role === UserRole.ADMIN);
     } else if (filter === 'banned') {
@@ -859,6 +861,9 @@ router.get('/users', async (req: Request, res: Response) => {
 const handleUpdateUserCredits = async (req: Request, res: Response) => {
   try {
     const userId = req.params.id;
+    if (req.body?.targetWallet === 'free' || req.body?.freeRemaining !== undefined || req.body?.freeDelta !== undefined) {
+      return res.status(400).json({ error: 'Chỉ có thể điều chỉnh ví lượt Pro.' });
+    }
     const validation = validateCreditsInput(req.body);
 
     if (!validation.valid || !validation.data) {
@@ -936,7 +941,6 @@ const handleUpdateUserCredits = async (req: Request, res: Response) => {
     const userOrders = (ordersRes.data || []).filter(isRealPaidOrder);
     const totalSpent = userOrders.reduce((sum: number, o: any) => sum + Number(o.amount || 0), 0);
     const proInfo = getProCredits(updatedProfile, now);
-    const freeQuota = getFreeQuota(updatedProfile);
 
     const userItem = {
       id: updatedProfile.id,
@@ -957,9 +961,6 @@ const handleUpdateUserCredits = async (req: Request, res: Response) => {
       monthly_credits: updatedProfile.monthly_credits,
       premium_until: updatedProfile.premium_until,
       is_premium: updatedProfile.is_premium,
-      freeUsed: freeQuota.used,
-      freeTotal: freeQuota.total,
-      freeRemaining: freeQuota.remaining,
       tripsCount: tripsCountRes.count || 0,
       totalSpent,
       ordersCount: userOrders.length,
@@ -1042,6 +1043,7 @@ router.get('/plans', async (_req: Request, res: Response) => {
 router.delete('/plans/:id', async (req: Request, res: Response) => {
   try {
     const planId = req.params.id;
+    if (planId === 'annual_family') return res.status(409).json({ error: 'Bạn có thể ẩn gói Gia Đình trong bảng giá.' });
 
     // 1. Kiểm tra sự tồn tại của gói
     const { data: existingPlan, error: fetchErr } = await supabaseAdmin
@@ -1142,7 +1144,6 @@ router.get('/trips', async (req: Request, res: Response) => {
     const summary = {
       total: allFormattedTrips.length,
       pro: allFormattedTrips.filter((t) => t.isPro).length,
-      free: allFormattedTrips.filter((t) => !t.isPro).length,
     };
 
     let filtered = allFormattedTrips;
@@ -1159,11 +1160,9 @@ router.get('/trips', async (req: Request, res: Response) => {
       );
     }
 
-    // Lọc theo type (pro | free)
+    // Lọc chuyến đi Pro
     if (type === 'pro') {
       filtered = filtered.filter((t) => t.isPro);
-    } else if (type === 'free') {
-      filtered = filtered.filter((t) => !t.isPro);
     }
 
     // Lọc theo status
@@ -1229,7 +1228,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
 // PUT /api/admin/users/:id - Chỉnh sửa thông tin cơ bản
 router.put('/users/:id', async (req: Request, res: Response) => {
   const userId = req.params.id;
-  const { full_name, phone, quota_total, new_password, role } = req.body;
+  const { full_name, phone, new_password, role } = req.body;
 
   try {
     const { data: targetProfile, error: profileFetchErr } = await supabaseAdmin
@@ -1260,11 +1259,6 @@ router.put('/users/:id', async (req: Request, res: Response) => {
     const updateData: any = { updated_at: new Date().toISOString() };
     if (full_name !== undefined) updateData.full_name = String(full_name).trim();
     if (phone !== undefined) updateData.phone = phone ? String(phone).trim() : null;
-    if (quota_total !== undefined) {
-      if (typeof quota_total !== 'number' || !Number.isSafeInteger(quota_total) || quota_total < Number(targetProfile?.quota_used ?? 0) || quota_total > 2147483647) return res.status(400).json({ error: 'Tổng lượt Free phải là số nguyên không nhỏ hơn lượt đã dùng.' });
-      if (targetProfile?.role === UserRole.ADMIN && quota_total !== targetProfile.quota_total) return res.status(400).json({ error: 'Không thể can thiệp ví lượt của Quản trị viên.' });
-      updateData.quota_total = quota_total;
-    }
     if (role && [UserRole.USER, UserRole.ADMIN].includes(role)) {
       if ((req as any).user?.id !== userId) {
         updateData.role = role;
@@ -1275,7 +1269,6 @@ router.put('/users/:id', async (req: Request, res: Response) => {
       .from('profiles')
       .update(updateData)
       .eq('id', userId);
-    if (quota_total !== undefined) profileQuery = profileQuery.eq('quota_total', targetProfile!.quota_total).eq('quota_used', targetProfile!.quota_used);
     const { data: updatedProfile, error: profileErr } = await profileQuery.select().maybeSingle();
 
     if (profileErr) throw profileErr;
@@ -1583,6 +1576,11 @@ router.post('/plans', async (req: Request, res: Response) => {
         });
       }
 
+      const originalAmount = p.original_amount == null ? null : Number(p.original_amount);
+      if (originalAmount !== null && (!Number.isSafeInteger(originalAmount) || originalAmount > 2147483647 || originalAmount <= numAmount)) {
+        return res.status(400).json({ error: 'Giá niêm yết phải lớn hơn giá ưu đãi.', field: 'original_amount', planId });
+      }
+
       const rawQuota = p.quota_total_grant;
       const numQuota = Number(rawQuota);
       if (
@@ -1667,13 +1665,14 @@ router.post('/plans', async (req: Request, res: Response) => {
         name: label,
         amount: numAmount,
         price: numAmount,
-        quota_total_grant: numQuota,
-        duration_days: numDuration,
+        ...(p.original_amount !== undefined ? { original_amount: originalAmount } : {}),
+        quota_total_grant: finalId === 'annual_family' ? 1 : numQuota,
+        duration_days: finalId === 'annual_family' ? 365 : numDuration,
         is_active: isActive,
         description,
         features,
         sort_order: sortOrder,
-        is_unlimited: false,
+        is_unlimited: finalId === 'annual_family',
       });
     }
 
@@ -1817,6 +1816,8 @@ router.get('/ai-config', async (_req: Request, res: Response) => {
       success: true,
       data: {
         provider: config.provider,
+        liveMapProvider: getFeatureAiProvider(config, 'liveMap'),
+        chatbotProvider: getFeatureAiProvider(config, 'chatbot'),
         baseUrl: config.baseUrl || '',
         apiKey: maskedKey,
         hasApiKey: !!config.apiKey,
@@ -1834,7 +1835,7 @@ router.get('/ai-config', async (_req: Request, res: Response) => {
 // PUT /api/admin/ai-config
 router.put('/ai-config', async (req: Request, res: Response) => {
   try {
-    const { provider, baseUrl, apiKey, model, isActive, maxTokens, geminiMaxTokens } = req.body;
+    const { provider, liveMapProvider, chatbotProvider, baseUrl, apiKey, model, isActive, maxTokens, geminiMaxTokens } = req.body;
     const currentConfig = await getEffectiveAiConfig();
 
     let finalKey = apiKey;
@@ -1842,7 +1843,17 @@ router.put('/ai-config', async (req: Request, res: Response) => {
       finalKey = currentConfig.apiKey;
     }
 
+    const validProvider = (value: unknown) => value === 'custom_openai' || value === 'gemini';
+    if ([liveMapProvider, chatbotProvider].some(value => value !== undefined && !validProvider(value))) {
+      return res.status(400).json({ error: 'Nguồn AI không hợp lệ.' });
+    }
+    if ([liveMapProvider, chatbotProvider].includes('custom_openai') && (!baseUrl?.trim() || !finalKey || !model?.trim())) {
+      return res.status(400).json({ error: 'Nhập URL, model và khóa API để dùng Gateway.' });
+    }
+
     await saveAiGatewayConfig({
+      liveMapProvider: liveMapProvider ?? currentConfig.liveMapProvider,
+      chatbotProvider: chatbotProvider ?? currentConfig.chatbotProvider,
       provider: provider === 'custom_openai' ? 'custom_openai' : 'gemini',
       baseUrl: baseUrl || '',
       apiKey: finalKey || '',

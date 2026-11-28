@@ -3,6 +3,7 @@ export interface PricingPlan {
   label: string;
   name?: string;
   amount: number;
+  original_amount?: number | null;
   price?: number;
   quota_total_grant: number;
   duration_days: number;
@@ -27,17 +28,12 @@ export interface PaymentStatus {
   monthly_credits?: number;
   monthlyUntil?: string | null;
   monthlyRemainingDays?: number | null;
-  freeRemaining?: number;
-  freeUsed?: number;
-  freeTotal?: number;
   planName?: string;
   planId?: string;
   dbWarning?: string;
   // Fallbacks for compatibility with backend responses
   premiumUntil?: string | null;
   remainingDays?: number | null;
-  tripsQuota?: number;
-  tripsUsed?: number;
   hasActiveMonthly?: boolean;
 }
 
@@ -86,6 +82,7 @@ export function normalizePlans(raw: any): PricingPlan[] {
         name: label,
         amount,
         price: amount,
+        original_amount: item.original_amount == null ? null : Number(item.original_amount),
         quota_total_grant,
         duration_days,
         description,
@@ -154,14 +151,13 @@ export function formatVND(amount: number): string {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
 }
 
-export function getPlanOriginalPrice(plan: Pick<PricingPlan, 'id' | 'amount'>) {
-  return plan.id === 'single_trip' && plan.amount === 19_000 ? 75_000 : undefined;
+export function getPlanOriginalPrice(plan: Pick<PricingPlan, 'original_amount' | 'amount'>) {
+  return plan.original_amount && plan.original_amount > plan.amount ? plan.original_amount : undefined;
 }
 
 export interface WalletFormatResult {
   singleLine: string | null;
   monthlyLine: string | null;
-  freeLine?: string;
   hasMonthly: boolean;
   singleCredits: number;
   monthlyCredits: number;
@@ -169,8 +165,6 @@ export interface WalletFormatResult {
   monthlyUntil: string | null;
   singleText: string;
   monthlyText: string;
-  freeRemaining: number;
-  freeTotal: number;
 }
 
 /**
@@ -222,15 +216,10 @@ export function formatWallet(status?: PaymentStatus | null): WalletFormatResult 
     monthlyLine = `Gói có thời hạn: ${monthlyCredits} lượt • ${daysText} (đến ${dateFormatted})`;
   }
 
-  // Lượt miễn phí cơ bản
-  const freeRemaining = status?.freeRemaining ?? (status?.tripsQuota !== undefined && status?.tripsUsed !== undefined ? Math.max(0, status.tripsQuota - status.tripsUsed) : 0);
-  const freeTotal = status?.freeTotal ?? status?.tripsQuota ?? 3;
-  const freeLine = `🎁 Lượt miễn phí cơ bản: ${freeRemaining}/${freeTotal} chuyến`;
 
   return {
     singleLine,
     monthlyLine,
-    freeLine,
     hasMonthly,
     singleCredits,
     monthlyCredits,
@@ -238,8 +227,6 @@ export function formatWallet(status?: PaymentStatus | null): WalletFormatResult 
     monthlyUntil,
     singleText: singleLine || `Lượt không giới hạn: ${singleCredits} lượt`,
     monthlyText: monthlyLine || (hasMonthly ? 'Gói có thời hạn' : 'Không có gói thời hạn'),
-    freeRemaining,
-    freeTotal,
   };
 }
 

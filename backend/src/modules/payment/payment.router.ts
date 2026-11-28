@@ -18,14 +18,13 @@ import {
   ORDER_EXPIRATION_MS,
 } from './payment.service';
 import { generateBookingConfirmationHTML } from '../email/email.service';
-import { activateAnnualProOrder, ANNUAL_FAMILY_AMOUNT, ANNUAL_FAMILY_PLAN, getAnnualProUntil } from './annualPro';
+import { activateAnnualProOrder, ANNUAL_FAMILY_PLAN, getAnnualProUntil, sendAnnualProExpiryReminders } from './annualPro';
 import {
   PaymentStatus,
   PaymentMethod,
   UserRole,
   DEFAULT_PLANS_CONFIG,
   getProCredits,
-  getFreeQuota,
 } from '../../constants';
 
 // Re-export activateOrderById so other modules can import from router or service
@@ -41,6 +40,7 @@ const SITE_URL = process.env.SITE_URL || 'https://vivuai.vercel.app';
 export interface PricingPlanItem {
   id: string;
   amount: number;
+  original_amount?: number | null;
   label: string;
   duration_days: number;
   quota_total_grant: number;
@@ -57,14 +57,15 @@ export async function loadPlansFromDb(): Promise<PricingPlanItem[]> {
   try {
     const { data, error } = await supabaseAdmin
       .from('pricing_plans')
-      .select('id, amount, price, label, name, duration_days, quota_total_grant, description, sort_order, is_active, is_unlimited, features')
+      .select('*')
       .eq('is_active', true)
       .order('sort_order', { ascending: true });
 
-    if (!error && data && data.length > 0) {
+    if (!error && data) {
       cachedPlans = data.map((p: any, idx: number) => ({
         id: String(p.id),
         amount: Number(p.amount ?? p.price ?? 0),
+        original_amount: p.original_amount ?? null,
         label: String(p.label || p.name || p.id),
         duration_days: Number(p.duration_days ?? 0),
         quota_total_grant: Number(p.quota_total_grant ?? 1),
@@ -142,7 +143,7 @@ router.post('/create-order', requireAuth, async (req: any, res: Response) => {
 
     // 2. Validate số tiền: số nguyên VND > 0
     const amount = Number(planConfig.amount);
-    if (!Number.isInteger(amount) || amount <= 0 || (plan === ANNUAL_FAMILY_PLAN && amount !== ANNUAL_FAMILY_AMOUNT)) {
+    if (!Number.isInteger(amount) || amount <= 0) {
       return res.status(400).json({ error: 'Số tiền gói cước không hợp lệ.' });
     }
 
@@ -157,6 +158,12 @@ router.post('/create-order', requireAuth, async (req: any, res: Response) => {
       return res.status(400).json({
         error: 'Tài khoản Quản trị viên đã có toàn quyền truy cập, không cần mua gói.',
       });
+    }
+
+    if (plan === ANNUAL_FAMILY_PLAN) {
+      const { data: canPurchase, error } = await supabaseAdmin.rpc('can_purchase_annual_pro', { p_user_id: userId });
+      if (error) return res.status(503).json({ error: 'Chưa thể mở thanh toán gói Gia Đình.' });
+      if (!canPurchase) return res.status(409).json({ error: 'Bạn đang là thành viên của một nhóm Gia Đình. Hãy rời nhóm trước khi mua gói.' });
     }
 
     // 4. Hủy các đơn pending cũ của người dùng (gọi PayOS cancel best-effort)
@@ -210,6 +217,9 @@ router.post('/create-order', requireAuth, async (req: any, res: Response) => {
       dbErr = retry.error;
     }
 
+    if (dbErr?.message === 'ALREADY_IN_FAMILY') {
+      return res.status(409).json({ error: 'Bạn đang là thành viên của một nhóm Gia Đình.' });
+    }
     if (dbErr) {
       throw new Error(`Database error saving payment order: ${dbErr.message}`);
     }
@@ -678,10 +688,9 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
     const isAdmin = req.isAdmin === true || profile?.role === UserRole.ADMIN;
     const now = new Date();
     const proInfo = getProCredits(profile, now);
-    const freeQuota = getFreeQuota(profile);
 
     let planName = 'Chưa có gói Pro';
-    let planId = 'free';
+    let planId = 'none';
 
     if (isAdmin) {
       planName = 'Gói Admin Đặc Quyền (Vô hạn)';
@@ -754,41 +763,44 @@ router.get('/status', requireAuth, async (req: any, res: Response) => {
       monthlyUntil: isAdmin ? null : (profile?.premium_until || null),
       rawMonthlyCredits: isAdmin ? 0 : Number(profile?.monthly_credits ?? 0),
       monthlyRemainingDays: hasActiveMonthly ? proInfo.monthlyRemainingDays : null,
-      freeRemaining: isAdmin ? 9999 : freeQuota.remaining,
-      freeTotal: isAdmin ? 9999 : freeQuota.total,
-      freeUsed: isAdmin ? 0 : freeQuota.used,
       planName,
       planId,
       dbWarning,
       premiumUntil: hasActiveMonthly ? proInfo.monthlyUntil : null,
       remainingDays: hasActiveMonthly ? proInfo.monthlyRemainingDays : null,
-      tripsQuota: isAdmin ? 9999 : freeQuota.total,
-      tripsUsed: isAdmin ? 0 : freeQuota.used,
       hasActiveMonthly,
     });
   } catch (err: any) {
     return res.json({
       isPremium: false,
-      remainingTrips: 3,
+      remainingTrips: 0,
       singleCredits: 0,
       monthlyCredits: 0,
       monthlyUntil: null,
       monthlyRemainingDays: null,
-      freeRemaining: 3,
-      freeTotal: 3,
-      planName: 'Gói Miễn Phí',
-      planId: 'free',
+      planName: 'Chưa có gói Pro',
+      planId: 'none',
       dbWarning: err.message,
       premiumUntil: null,
       remainingDays: null,
-      tripsQuota: 3,
-      tripsUsed: 0,
       hasActiveMonthly: false,
     });
   }
 });
 
 // ─── GET /api/payment/my-orders ─────────────────────────────────────────────
+router.get('/pro-family/expiry-reminders', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.get('Authorization') !== 'Bearer ' + secret) return res.sendStatus(401);
+  try {
+    const result = await sendAnnualProExpiryReminders(FRONTEND_URL);
+    return res.status(result.failed ? 503 : 200).json(result);
+  } catch (error: any) {
+    console.error('[Family expiry reminders]', error.message);
+    return res.status(503).json({ error: 'Chưa gửi được email nhắc gia hạn.' });
+  }
+});
+
 router.get('/pro-family', requireAuth, async (req, res) => {
   const { data, error } = await supabaseAdmin.rpc('get_annual_pro_family', {
     p_user_id: req.user!.id,
@@ -819,6 +831,7 @@ router.post('/pro-family', requireAuth, async (req, res) => {
       FAMILY_OWNER_REQUIRED: 'Chỉ chủ gói còn hạn mới được mời thành viên.',
       INVALID_INVITE_EMAIL: 'Nhập email hợp lệ của người bạn muốn mời.',
       FAMILY_FULL: 'Nhóm đã có đủ 3 chỗ dành cho thành viên.',
+      FAMILY_CHECKOUT_PENDING: 'Bạn có đơn gói Gia Đình đang chờ thanh toán. Hãy hủy đơn trước khi tham gia nhóm.',
       ALREADY_IN_FAMILY: 'Bạn đã có gói năm hoặc đang thuộc một nhóm Pro khác.',
       INVITATION_UNAVAILABLE: 'Lời mời đã hết hạn hoặc không dành cho tài khoản này.',
     };

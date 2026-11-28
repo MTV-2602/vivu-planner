@@ -17,7 +17,6 @@ import {
   TravelerType,
   UserRole,
   ChatMessageRole,
-  BUDGET_ESTIMATION_CONFIG,
   QUOTA_CONFIG,
   AI_CANDIDATE_LIMITS,
   BUDGET_AUTO_SCALE_THRESHOLD,
@@ -386,14 +385,14 @@ function formatTimeForDb(timeStr?: string | null): string | null {
   return null;
 }
 
-function parseOptionalCost(value: unknown): number | null {
+function parseOptionalCost(value: unknown, allowShorthand = true): number | null {
   if (value === undefined || value === null || value === '') return null;
 
   let parsed = Number(value);
   if (!Number.isFinite(parsed)) return null;
 
   // Tự động quy đổi đơn vị: Nếu AI hoặc người dùng nhập tắt (VD: 50 thay vì 50,000đ), nhân hệ số 1,000
-  if (parsed > 0 && parsed < BUDGET_AUTO_SCALE_THRESHOLD) {
+  if (allowShorthand && parsed > 0 && parsed < BUDGET_AUTO_SCALE_THRESHOLD) {
     parsed = parsed * BUDGET_AUTO_SCALE_FACTOR;
   }
 
@@ -1438,6 +1437,14 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
         else if (p.category === 'attraction') cat = 'attraction';
         else cat = 'experience';
 
+        const referencePrice = p.i18n?.original_price;
+        const priceMatch = typeof referencePrice === 'string'
+          ? referencePrice.trim().match(/^(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:đ|₫|vnd|vnđ)?$/i)
+          : null;
+        const exactPrice = typeof referencePrice === 'number' ? referencePrice
+          : priceMatch ? Number(priceMatch[1].replace(/[.,]/g, ''))
+          : typeof referencePrice === 'string' && /^miễn phí$/i.test(referencePrice.trim()) ? 0 : null;
+
         return {
           id: `partner_${p.id}`,
           partner_id: p.id,
@@ -1447,7 +1454,9 @@ router.post('/pregen-places', requireAuth, async (req: any, res: Response) => {
           lat: p.lat,
           lng: p.lng,
           address: p.address,
-          estimated_cost: p.price_level ? p.price_level * 50000 : 50000,
+          estimated_cost: exactPrice,
+          original_price: referencePrice,
+          i18n: p.i18n,
           rating: p.admin_rating || 4.8,
           time_slot_suggestion: '09:00 - 11:00',
           description: p.description || p.address,
@@ -1562,8 +1571,11 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
     return typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0 ? [[key, amount]] : [];
   }));
   const categoryTotal = Object.values(enteredBudget).reduce((sum, amount) => sum + amount, 0);
-  const budget_total = categoryTotal || rawBudgetTotal;
-  const budgetPatch = categoryTotal > 0
+  const budget_total = rawBudgetTotal ?? categoryTotal;
+  if (rawBudgetTotal != null && (!Number.isFinite(Number(rawBudgetTotal)) || categoryTotal > Number(rawBudgetTotal))) {
+    return res.status(400).json({ error: 'Tổng ngân sách phải đủ cho các khoản đã phân bổ.' });
+  }
+  const budgetPatch = Object.keys(enteredBudget).length > 0
     ? { budget_breakdown: { ...asObject(existingDraftTrip?.budget_breakdown), ...enteredBudget } }
     : {};
 
@@ -1661,14 +1673,9 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
   const nightsCount = Math.max(0, daysCount - 1);
   const travelers = Math.max(1, parseInt(traveler_count || '1'));
   
-  // Real-world estimation using unified budget config
-  const minRequiredBudget = BUDGET_ESTIMATION_CONFIG.calculateMinimumBudget(daysCount, nightsCount, travelers);
-  
-  const parsedBudget = parseFloat(budget_total);
-  if (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || (categoryTotal === 0 && parsedBudget < minRequiredBudget)) {
-    return res.status(400).json({
-      error: `Ngân sách tối thiểu dự kiến cho chuyến đi ${daysCount} ngày (${nightsCount} đêm) của ${travelers} khách tại ${destination_city} là ${minRequiredBudget.toLocaleString('vi-VN')}đ. Vui lòng tăng ngân sách hợp lệ để tiếp tục.`
-    });
+  const parsedBudget = Number(budget_total);
+  if (!Number.isSafeInteger(parsedBudget) || parsedBudget <= 0) {
+    return res.status(400).json({ error: 'Vui lòng nhập tổng ngân sách lớn hơn 0.' });
   }
 
   let createdTripId: string | null = null;
@@ -1863,10 +1870,8 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
 
       safeCartItems.forEach((cItem, index) => {
         const place = cItem.place || cItem;
-        const rawCost = cItem.custom_cost !== undefined && cItem.custom_cost !== null && cItem.custom_cost !== ''
-          ? cItem.custom_cost
-          : (place.estimated_cost !== undefined ? place.estimated_cost : (place.price_level ? place.price_level * 50000 : null));
-        const estimatedCost = parseOptionalCost(rawCost);
+        const rawCost = cItem.custom_cost !== undefined ? cItem.custom_cost : place.estimated_cost;
+        const estimatedCost = parseOptionalCost(rawCost, false);
 
         const rawCategory = String(place.category || '').toLowerCase();
         let normalizedType: 'accommodation' | 'transport' | 'dining' | 'attraction' | 'rental' | 'experience' = 'attraction';
@@ -1986,7 +1991,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
           return {
             trip_id: trip.id,
             partner_id: partnerId,
-            custom_cost: Number(cItem.custom_cost) || Number(place.estimated_cost) || 0,
+            custom_cost: cItem.custom_cost === null ? null : parseOptionalCost(cItem.custom_cost ?? place.estimated_cost, false),
             pricing_option: cItem.pricing_option === 'manual' ? 'manual' : 'auto',
             notes: place.name || cItem.notes || place.address || '',
           };
@@ -2069,7 +2074,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         price_level: priceLevel,
         address: p.address || p.description || cItem.notes || '',
         booking_url: p.booking_url || p.google_map_url || undefined,
-        estimatedCost: parseOptionalCost(cItem.custom_cost ?? p.estimated_cost),
+        estimatedCost: parseOptionalCost(cItem.custom_cost !== undefined ? cItem.custom_cost : p.estimated_cost, false),
         duration: Math.min(1440, Math.max(1, Math.floor(Number(cItem.durationMinutes ?? p.durationMinutes) || 60))),
       };
     });
@@ -2354,7 +2359,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
           location_lat: itemLat,
           location_lng: itemLng,
           google_place_id: item.google_place_id || null,
-          estimated_cost: parseOptionalCost(item.estimated_cost),
+          estimated_cost: parseOptionalCost(item.estimated_cost, false),
           booking_url: itemBookingUrl || null,
           order_index: item.order_index,
           status: 'planned',
@@ -2392,7 +2397,7 @@ router.post('/', requireAuth, aiGenerationLimiter, async (req: any, res: Respons
         return {
           trip_id: trip.id,
           partner_id: partnerId,
-          custom_cost: Number(cItem.custom_cost) || Number(place.estimated_cost) || 0,
+          custom_cost: cItem.custom_cost === null ? null : parseOptionalCost(cItem.custom_cost ?? place.estimated_cost, false),
           pricing_option: cItem.pricing_option === 'manual' ? 'manual' : 'auto',
           notes: place.name || cItem.notes || place.address || '',
         };
@@ -2941,33 +2946,17 @@ router.get('/:id/chat', requireAuth, async (req: any, res: Response) => {
 
 // POST /api/trips/chat - Trò chuyện chung không có ngữ cảnh chuyến đi
 router.post('/chat', requireAuth, aiChatLimiter, async (req: any, res: Response) => {
-  const { message, history, ai_provider } = req.body;
+  const { message, history } = req.body;
 
   if (!message) {
     return res.status(400).json({ error: 'message is required' });
-  }
-
-  const { data: userProfile } = await supabaseAdmin
-    .from('profiles')
-    .select('*')
-    .eq('id', req.user!.id)
-    .maybeSingle();
-
-  const isPremium = isUserPremium(userProfile) || (ai_provider === 'custom_openai' && Boolean(await getAnnualProUntil(req.user!.id)));
-  const isAdmin = req.isAdmin === true || req.user?.role === UserRole.ADMIN || userProfile?.role === UserRole.ADMIN;
-  let targetProvider = ai_provider;
-  if (targetProvider === 'custom_openai' && !isPremium && !isAdmin) {
-    return res.status(403).json({
-      error: 'Mô hình AI Pro chỉ dành riêng cho tài khoản Gói Premium.',
-      requires_premium: true
-    });
   }
 
   try {
     // Save user message
     await saveChatMessage(null, req.user!.id, ChatMessageRole.USER, message);
 
-    const chatResponse = await chatWithItinerary(message, history || [], undefined, undefined, undefined, targetProvider);
+    const chatResponse = await chatWithItinerary(message, history || []);
 
     // Save model response
     await saveChatMessage(null, req.user!.id, ChatMessageRole.MODEL, chatResponse.responseText, {
@@ -2989,7 +2978,7 @@ router.post('/chat', requireAuth, aiChatLimiter, async (req: any, res: Response)
 router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Response) => {
   const client = getSupabaseUserClient(req.token!);
   const tripId = req.params.id;
-  const { message, history, ai_provider } = req.body;
+  const { message, history } = req.body;
 
   if (!message) {
     return res.status(400).json({ error: 'message is required' });
@@ -2999,22 +2988,6 @@ router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Respo
     // 1. Lấy thông tin chuyến đi trước để kiểm tra quyền Pro theo chuyến
     const { data: trip, error: tripError } = await client.from('trips').select('*').eq('id', tripId).single();
     if (tripError || !trip) return res.status(404).json({ error: 'Trip not found' });
-
-    const { data: userProfile } = await supabaseAdmin
-      .from('profiles')
-      .select('*')
-      .eq('id', req.user!.id)
-      .maybeSingle();
-
-    const isTripPro = Boolean(trip.preferences?.is_ai_pro === true || trip.preferences?.ai_tier === 'pro');
-    const isAdmin = req.isAdmin === true || req.user?.role === UserRole.ADMIN || userProfile?.role === UserRole.ADMIN;
-    let targetProvider = ai_provider;
-    if (targetProvider === 'custom_openai' && !isTripPro && !isAdmin) {
-      return res.status(403).json({
-        error: 'Mô hình AI Pro chỉ dành riêng cho chuyến đi Pro. Hãy nâng cấp chuyến đi này lên Pro (dùng 1 lượt) để sử dụng!',
-        requires_premium: true
-      });
-    }
 
     // Save user message
     await saveChatMessage(tripId, req.user!.id, 'user', message);
@@ -3059,7 +3032,7 @@ router.post('/:id/chat', requireAuth, aiChatLimiter, async (req: any, res: Respo
       }
     }
 
-    const chatResponse = await chatWithItinerary(message, history || [], trip, previousSnapshot, weatherForecast, targetProvider);
+    const chatResponse = await chatWithItinerary(message, history || [], trip, previousSnapshot, weatherForecast);
 
     // Save model response
     await saveChatMessage(tripId, req.user!.id, 'model', chatResponse.responseText, {
@@ -3623,6 +3596,60 @@ router.put('/days/:dayId/reorder-items', requireAuth, async (req: any, res: Resp
   }
 });
 
+router.patch('/:id/calendar-item', requireAuth, async (req: any, res: Response) => {
+  const tripId = req.params.id;
+  const delta = asObject(req.body);
+  const isAssignment = delta.type === 'assign_standby';
+  const isScheduled = isAssignment || delta.type === 'move_event';
+  const event = isAssignment ? asObject(delta.event) : delta;
+  const standby = asObject(delta.standbyItem);
+  const id = isAssignment ? event.id : delta.type === 'add_standby' ? standby.id : delta.eventId;
+  if (!['assign_standby', 'move_event', 'return_standby', 'delete_event', 'add_standby'].includes(delta.type)
+    || typeof id !== 'string' || !id || id.length > 256) {
+    return res.status(400).json({ error: 'Thay đổi lịch trình không hợp lệ.' });
+  }
+  const { dayNumber, startHour, startMinute, durationMinutes } = event;
+  const start = startHour * 60 + startMinute;
+  if (isScheduled && (![dayNumber, startHour, startMinute, durationMinutes].every(Number.isInteger)
+    || dayNumber < 1 || startHour < 0 || startHour > 23 || startMinute < 0 || startMinute > 59
+    || durationMinutes < 1 || start + durationMinutes > 1440)) {
+    return res.status(400).json({ error: 'Giờ hoặc thời lượng hoạt động không hợp lệ.' });
+  }
+  if ((isAssignment && (typeof event.title !== 'string' || !event.title.trim() || event.title.length > 300))
+      || (['return_standby', 'add_standby'].includes(delta.type) && (typeof standby.id !== 'string' || typeof standby.name !== 'string'))) {
+    return res.status(400).json({ error: 'Thông tin hoạt động không hợp lệ.' });
+  }
+
+  try {
+    const user = req.user!;
+    const isAdmin = Boolean(req.isAdmin || user.role === UserRole.ADMIN);
+    const access = await verifyTripAccess(tripId, user.id, isAdmin);
+    if (!access.trip) return res.status(404).json({ error: 'Không tìm thấy chuyến đi.' });
+    if (!access.hasAccess || !['owner', 'admin', 'editor'].includes(access.role ?? '') || (!isAdmin && !isTripProEntitled(access.trip))) {
+      return res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa lịch trình.' });
+    }
+
+    const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+    const hash = crypto.createHash('sha256').update(tripId + ':' + id).digest('hex');
+    const itemId = uuid.test(id) ? id : [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
+    const { data: saved, error } = await supabaseAdmin.rpc('apply_trip_calendar_item', {
+      p_trip_id: tripId, p_actor_id: user.id, p_is_admin: isAdmin, p_item_id: itemId, p_action: delta.type,
+      p_day: isScheduled ? dayNumber : null, p_start: isScheduled ? start : null,
+      p_end: isScheduled ? start + durationMinutes : null,
+      p_event: isAssignment ? event : null, p_standby: ['return_standby', 'add_standby'].includes(delta.type) ? standby : null,
+    });
+    if (error?.message === 'CALENDAR_FORBIDDEN') return res.status(403).json({ error: 'Bạn không còn quyền chỉnh sửa lịch trình.' });
+    if (error) throw error;
+    if (!saved) return res.status(409).json({ error: 'Ngày hoặc hoạt động vừa thay đổi. Hãy kiểm tra lịch và thử lại.' });
+
+    await broadcastRealtime('trip:' + tripId, 'calendar_saved', { trip_id: tripId });
+    return res.json({ success: true, itemId });
+  } catch (err: any) {
+    console.error('[Calendar Item] Save failed:', err.message);
+    return res.status(500).json({ error: 'Chưa lưu được thay đổi lịch trình.' });
+  }
+});
+
 // 2.7 PUT /api/trips/:id/sync-calendar - Lưu toàn bộ lịch trình Calendar kéo thả
 router.put('/:id/sync-calendar', requireAuth, async (req: any, res: Response) => {
   const tripId = req.params.id;
@@ -3734,7 +3761,7 @@ router.put('/:id/sync-calendar', requireAuth, async (req: any, res: Response) =>
             start_time: startTimeStr,
             end_time: endTimeStr,
             order_index: index + 1,
-            estimated_cost: parseOptionalCost(ev.cost),
+            estimated_cost: parseOptionalCost(ev.cost, false),
           })
           .eq('id', existingMatch.id);
       } else {
@@ -3748,7 +3775,7 @@ router.put('/:id/sync-calendar', requireAuth, async (req: any, res: Response) =>
             start_time: startTimeStr,
             end_time: endTimeStr,
             order_index: index + 1,
-            estimated_cost: parseOptionalCost(ev.cost),
+            estimated_cost: parseOptionalCost(ev.cost, false),
             location_name: ev.address || ev.title || 'Địa điểm',
             location_lat: ev.lat || null,
             location_lng: ev.lng || null,
@@ -4008,7 +4035,7 @@ router.post('/:id/cart', requireAuth, async (req: any, res: Response) => {
       return {
         trip_id: id,
         partner_id: cleanPid,
-        custom_cost: Number(item.custom_cost) || 0,
+        custom_cost: parseOptionalCost(item.custom_cost, false),
         pricing_option: item.pricing_option === 'manual' ? 'manual' : 'auto',
         notes: item.notes || item.name || '',
       };

@@ -4,6 +4,8 @@ import { AI_CONFIG } from '../../constants';
 
 export interface AiGatewayConfig {
   provider: 'gemini' | 'custom_openai';
+  liveMapProvider?: AiGatewayConfig['provider'];
+  chatbotProvider?: AiGatewayConfig['provider'];
   baseUrl?: string;
   apiKey?: string;
   model?: string;
@@ -41,6 +43,8 @@ export async function getEffectiveAiConfig(): Promise<AiGatewayConfig> {
           const dbConfig = JSON.parse(data.key_value) as AiGatewayConfig;
           cachedConfig = {
             provider: dbConfig.provider || 'gemini',
+            liveMapProvider: dbConfig.liveMapProvider,
+            chatbotProvider: dbConfig.chatbotProvider,
             baseUrl: dbConfig.baseUrl || process.env.CUSTOM_AI_BASE_URL || '',
             apiKey: dbConfig.apiKey || process.env.CUSTOM_AI_API_KEY || '',
             model: dbConfig.model || process.env.CUSTOM_AI_MODEL || 'ag/gemini-3.8-flash',
@@ -83,17 +87,25 @@ export async function getEffectiveAiConfig(): Promise<AiGatewayConfig> {
 /**
  * Lưu cấu hình AI Gateway vào Database
  */
+export function getFeatureAiProvider(config: AiGatewayConfig, feature: 'liveMap' | 'chatbot'): AiGatewayConfig['provider'] {
+  const configured = feature === 'liveMap' ? config.liveMapProvider : config.chatbotProvider;
+  return configured ?? (config.isActive ? config.provider : 'gemini');
+}
+
 export async function saveAiGatewayConfig(config: AiGatewayConfig): Promise<void> {
   cachedConfig = null; // Clear cache
   lastCacheTime = 0;
 
   if (isDbMocked) {
     cachedConfig = config;
+    lastCacheTime = Date.now();
     return;
   }
 
   const payload = {
     provider: config.provider,
+    liveMapProvider: config.liveMapProvider,
+    chatbotProvider: config.chatbotProvider,
     baseUrl: config.baseUrl?.trim(),
     apiKey: config.apiKey?.trim(),
     model: config.model?.trim() || 'ag/gemini-3-flash',
@@ -104,14 +116,15 @@ export async function saveAiGatewayConfig(config: AiGatewayConfig): Promise<void
 
   const jsonString = JSON.stringify(payload);
 
-  const { data: existing } = await supabaseAdmin
+  const { data: existing, error: readError } = await supabaseAdmin
     .from('gemini_api_keys')
     .select('id')
     .eq('notes', 'ai_gateway_config')
     .maybeSingle();
 
-    if (existing) {
-    await supabaseAdmin
+  if (readError) throw readError;
+  const { error } = existing
+    ? await supabaseAdmin
       .from('gemini_api_keys')
       .update({
         key_value: jsonString,
@@ -119,9 +132,8 @@ export async function saveAiGatewayConfig(config: AiGatewayConfig): Promise<void
         status: config.isActive ? 'active' : 'disabled',
         last_used_at: new Date().toISOString()
       })
-      .eq('id', existing.id);
-  } else {
-    await supabaseAdmin
+      .eq('id', existing.id)
+    : await supabaseAdmin
       .from('gemini_api_keys')
       .insert({
         notes: 'ai_gateway_config',
@@ -129,7 +141,9 @@ export async function saveAiGatewayConfig(config: AiGatewayConfig): Promise<void
         is_active: config.isActive,
         status: config.isActive ? 'active' : 'disabled'
       });
-  }
+  if (error) throw error;
+  cachedConfig = config;
+  lastCacheTime = Date.now();
 }
 
 /**

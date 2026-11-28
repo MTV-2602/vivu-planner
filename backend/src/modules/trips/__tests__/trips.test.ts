@@ -481,7 +481,7 @@ describe('Trip & Quota Business Rules', () => {
         assert.ok(!isNaN(p.lat) && p.lat !== 0, 'Place must have valid lat');
         assert.ok(!isNaN(p.lng) && p.lng !== 0, 'Place must have valid lng');
         assert.ok(p.address && p.address.length > 0, 'Place must have address');
-        assert.ok(typeof p.estimated_cost === 'number', 'Place must have estimated_cost');
+        assert.equal(p.estimated_cost, null, 'Fallback locations have no sourced price');
         assert.ok(p.rating >= 4.0, 'Place must have high rating');
       }
     }

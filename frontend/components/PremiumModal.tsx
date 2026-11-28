@@ -31,6 +31,7 @@ interface PremiumModalProps {
   onClose: () => void;
   onActivated?: () => void;
   onSuccess?: () => void;
+  preferredPlanId?: string;
 }
 
 interface OrderHistoryItem {
@@ -43,7 +44,7 @@ interface OrderHistoryItem {
   created_at: string;
 }
 
-export default function PremiumModal({ visible, onClose, onActivated, onSuccess }: PremiumModalProps) {
+export default function PremiumModal({ visible, onClose, onActivated, onSuccess, preferredPlanId }: PremiumModalProps) {
   const { width } = useWindowDimensions();
   const [activeTab, setActiveTab] = useState<'upgrade' | 'history'>('upgrade');
   const [selectedPlan, setSelectedPlan] = useState<string>('');
@@ -111,19 +112,23 @@ export default function PremiumModal({ visible, onClose, onActivated, onSuccess 
     };
   }, []);
 
+  useEffect(() => {
+    if (visible && preferredPlanId) setSelectedPlan(preferredPlanId);
+  }, [visible, preferredPlanId]);
+
   // Tự động chọn plan đầu tiên nếu chưa chọn hoặc plan đang chọn không tồn tại trong danh sách
   useEffect(() => {
     if (plans.length > 0) {
       if (!selectedPlan || !plans.some((p) => p.id === selectedPlan)) {
-        setSelectedPlan(plans[0].id);
+        if (!preferredPlanId) setSelectedPlan(plans[0].id);
       }
     }
-  }, [plans, selectedPlan]);
+  }, [plans, selectedPlan, preferredPlanId]);
 
   const selectedPlanObj = useMemo<PricingPlan | null>(() => {
     if (!plans.length) return null;
-    return plans.find((p) => p.id === selectedPlan) || plans[0] || null;
-  }, [plans, selectedPlan]);
+    return plans.find((p) => p.id === selectedPlan) || (preferredPlanId ? null : plans[0]) || null;
+  }, [plans, selectedPlan, preferredPlanId]);
 
   // Lắng nghe server broadcast plans_updated trên topic pricing_realtime (qua realtime hub dùng chung)
   useRealtimeChannel(visible ? 'pricing_realtime' : null, {

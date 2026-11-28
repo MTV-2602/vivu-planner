@@ -29,7 +29,7 @@ import CuratedMap, { getCityCenterCoords } from '../../../components/map/Curated
 import GoogleMapsRoutePlanner, { RouteWaypoint } from '../../../components/map/GoogleMapsRoutePlanner';
 import GoogleCalendarWorkspace, { CalendarEventItem, StandbyPlaceItem, CalendarDeltaAction } from '../../../components/workspace/GoogleCalendarWorkspace';
 import { getCalendarTimeRange } from '../../../lib/calendarTime';
-import { PlaceItem, isProLocalPlace } from '../../../components/map/PlacePopup';
+import { PlaceItem, isProLocalPlace, formatPlaceCost, formatPlacePrice, withoutLegacyGeneratedPrice } from '../../../components/map/PlacePopup';
 import { getCuratedPlacesForCity } from '../../../constants/curatedPlaces';
 import {
   VIETNAMESE_CITIES, TRAVELER_TYPES, PREFERENCE_OPTIONS, BRAND_COLORS,
@@ -296,11 +296,12 @@ export default function TripWizard() {
   const [endDate, setEndDate] = useState(formatToISODate(defaultEndDate));
   const [travelerCount, setTravelerCount] = useState(1);
   const [travelerType, setTravelerType] = useState('solo');
-  const [legacyDraftBudget, setLegacyDraftBudget] = useState(0);
+  const [manualBudgetTotal, setManualBudgetTotal] = useState<number | null>(null);
   const [budgetBreakdown, setBudgetBreakdown] = useState<BudgetBreakdownData>({
     transport: 0, accommodation: 0, dining: 0, cafe: 0, entertainment: 0,
   });
-  const budgetTotal = getBudgetTotal(budgetBreakdown) || legacyDraftBudget;
+  const allocatedBudget = getBudgetTotal(budgetBreakdown);
+  const budgetTotal = manualBudgetTotal ?? allocatedBudget;
   const [selectedPrefs, setSelectedPrefs] = useState<string[]>([]);
   const healthConditions = '';
   const specialRequirements = '';
@@ -386,7 +387,7 @@ export default function TripWizard() {
   const [cartItems, setCartItems] = useState<{
     place: PlaceItem;
     pricing_option: 'auto' | 'manual';
-    custom_cost: number;
+    custom_cost: number | null;
     day_number: number;
     order_index: number;
     nights?: number;
@@ -768,8 +769,8 @@ export default function TripWizard() {
     }
   };
 
-  const handleAddToCart = (place: PlaceItem, option: 'auto' | 'manual' = 'auto', customCost?: number) => {
-    const defaultCost = place.estimated_cost || (place.price_level ? place.price_level * 50000 : 50000);
+  const handleAddToCart = (place: PlaceItem, option: 'auto' | 'manual' = 'auto', customCost?: number | null) => {
+    const defaultCost = place.estimated_cost ?? null;
     const finalCost = customCost !== undefined ? customCost : defaultCost;
     const addedByName = user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Tôi';
     const addedById = user?.id;
@@ -842,7 +843,8 @@ export default function TripWizard() {
   // Thêm địa điểm thủ công theo ý muốn (hỗ trợ vị trí chuẩn từ link Google Maps)
   const handleAddNewCustomPlace = () => {
     if (!customPlaceTitle.trim()) return;
-    const costNum = parseInt(customPlaceCost.replace(/\D/g, ''), 10) || 50000;
+    const costText = customPlaceCost.replace(/\D/g, '');
+    const costNum = costText ? Number(costText) : null;
     const center = getCityCenterCoords(destinationCity);
     const finalLat = customPlaceCoords?.lat ?? (center.lat + (Math.random() - 0.5) * 0.02);
     const finalLng = customPlaceCoords?.lng ?? (center.lng + (Math.random() - 0.5) * 0.02);
@@ -854,7 +856,6 @@ export default function TripWizard() {
       city: destinationCity,
       address: customPlaceAddress.trim() || destinationCity,
       estimated_cost: costNum,
-      price_level: Math.min(4, Math.max(1, Math.ceil(costNum / 100000))),
       lat: finalLat,
       lng: finalLng,
     };
@@ -906,7 +907,7 @@ export default function TripWizard() {
         if (t) {
           if (t.user_id) setDraftOwnerId(t.user_id);
           if (t.destination_city) setDestinationCity(t.destination_city);
-          setLegacyDraftBudget(Number(t.budget_total) || 0);
+          setManualBudgetTotal(Number(t.budget_total) || null);
           if (t.budget_breakdown) {
             const b = t.budget_breakdown;
             setBudgetBreakdown({
@@ -921,11 +922,15 @@ export default function TripWizard() {
           if (t.end_date) setEndDate(t.end_date);
           const remoteCart = t.shared_cart || t.preferences?.draft_cart;
           if (remoteCart && Array.isArray(remoteCart)) {
-            setCartItems(remoteCart);
+            setCartItems(remoteCart.map((item: (typeof cartItems)[number]) => {
+              if (item.pricing_option === 'manual' || !item.place?.id) return item;
+              const place = withoutLegacyGeneratedPrice(item.place);
+              return place === item.place ? item : { ...item, place, custom_cost: null };
+            }));
           }
           const remotePlaces = t.pregen_places || t.preferences?.pregen_places;
           if (remotePlaces && Array.isArray(remotePlaces) && remotePlaces.length > 0) {
-            setPregenPlaces(remotePlaces);
+            setPregenPlaces(remotePlaces.map(withoutLegacyGeneratedPrice));
           }
           const remoteStage = t.workspace_stage || t.preferences?.workspace_stage;
           if (remoteStage === 'scheduling' || remoteStage === 'collecting') {
@@ -1314,7 +1319,7 @@ export default function TripWizard() {
     }).addTo(map);
 
     var markersMap = {};
-    var places = ${JSON.stringify(validPlaces.map(place => ({ ...place, is_pro_local_data: isProLocalPlace(place) })))};
+    var places = ${JSON.stringify(validPlaces.map(place => ({ ...place, is_pro_local_data: isProLocalPlace(place), displayPrice: formatPlacePrice(place) }))).replace(/</g, '\\u003c')};
     var cartIds = ${JSON.stringify(Array.from(cartIds))};
     var cartSet = new Set(cartIds);
 
@@ -1358,7 +1363,7 @@ export default function TripWizard() {
       var cat = (p.category || 'default').toLowerCase();
       var color = categoryColors[cat] || categoryColors.default;
       var icon = categoryIcons[cat] || categoryIcons.default;
-      var costFormatted = (Number(p.estimated_cost) || 0).toLocaleString('vi-VN') + ' đ';
+      var costFormatted = p.displayPrice;
 
       var html = '<div class="map-pin" style="width:34px; height:34px; background:' + (inCart ? '#137333' : color) + '; border:2.5px solid white;">' +
         '<span style="font-size:14px;">' + icon + '</span>' +
@@ -1514,8 +1519,7 @@ export default function TripWizard() {
       address,
       lat,
       lng,
-      price_level: 2,
-      estimated_cost: 50000,
+      estimated_cost: null,
       rating: 4.8,
       social_review_quote: 'Địa điểm theo yêu cầu của du khách',
     };
@@ -1690,52 +1694,6 @@ export default function TripWizard() {
       // Thành viên khác nhận thay đổi tức thì qua calendar_delta, bản chuẩn qua shared_cart_synced
       return updated;
     });
-  };
-
-  const handleSaveCalendarWorkspace = async (updatedEvents: CalendarEventItem[]) => {
-    let updated = cartItems.map(item => {
-      const found = updatedEvents.find(e => e.placeId === item.place.id || e.id === `ev-${item.place.id}`);
-      if (found) {
-        return {
-          ...item,
-          day_number: found.dayNumber,
-          custom_cost: found.cost,
-          startHour: found.startHour,
-          startMinute: found.startMinute,
-          durationMinutes: found.durationMinutes,
-        };
-      }
-      return {
-        ...item,
-        day_number: 0,
-      };
-    });
-
-    // Nếu có điểm từ Standby được xếp vào
-    const pool = pregenPlaces;
-    updatedEvents.forEach(ev => {
-      const already = updated.some(it => it.place.id === ev.placeId || `ev-${it.place.id}` === ev.id);
-      if (!already) {
-        const p = pool.find(place => place.id === ev.placeId);
-        if (p) {
-          updated.push({
-            place: p,
-            pricing_option: 'auto',
-            custom_cost: ev.cost,
-            day_number: ev.dayNumber,
-            startHour: ev.startHour,
-            startMinute: ev.startMinute,
-            durationMinutes: ev.durationMinutes,
-            order_index: updated.length + 1,
-            added_by_name: user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Tôi',
-            added_by_id: user?.id,
-          });
-        }
-      }
-    });
-
-    updateCartItems(() => updated);
-    await handleProScheduleSubmit('manual', updated);
   };
 
   const handleProScheduleSubmit = async (mode: 'ai_auto' | 'manual', sourceCartItems?: typeof cartItems) => {
@@ -1958,7 +1916,7 @@ export default function TripWizard() {
   // Clear budget errors when budget or traveler count changes to keep the Next/Submit button enabled
   useEffect(() => {
     setErrorMsg('');
-  }, [budgetTotal, travelerCount]);
+  }, [budgetTotal, allocatedBudget, travelerCount]);
 
   const handleTravelerTypeChange = (value: string) => {
     setTravelerType(value);
@@ -1997,6 +1955,10 @@ export default function TripWizard() {
       }
     }
     if (step === 2) {
+      if (allocatedBudget > budgetTotal) {
+        setErrorMsg('Tổng các hạng mục đang vượt ngân sách. Hãy tăng tổng hoặc giảm phần phân bổ.');
+        return;
+      }
       if (budgetTotal <= 0) {
         setErrorMsg('Vui lòng nhập tổng ngân sách lớn hơn 0');
         return;
@@ -2204,10 +2166,8 @@ export default function TripWizard() {
                   {Number(params.budget) > 0 && (
                     <Text className="text-sm text-brand-textSoft">Ngân sách gợi ý {Number(params.budget).toLocaleString('vi-VN')} đ</Text>
                   )}
-                  <BudgetBreakdown breakdown={budgetBreakdown} onChange={(breakdown) => {
-                    setLegacyDraftBudget(0);
-                    setBudgetBreakdown(breakdown);
-                  }} />
+                  <BudgetBreakdown breakdown={budgetBreakdown} onChange={setBudgetBreakdown}
+                    total={manualBudgetTotal} onTotalChange={setManualBudgetTotal} />
                   {canAccessWorkspace && (
                     <Text className="text-xs text-brand-textSoft">{paymentStatus?.annualUntil ? 'Live Map nằm trong gói Pro Gia Đình.' : 'Live Map dùng 1 lượt Pro khi bạn chốt chuyến đi.'}</Text>
                   )}
@@ -2220,7 +2180,6 @@ export default function TripWizard() {
                 <View className="gap-6">
                   {/* Mode header / Group Collaboration Bar at the top of Step 4 */}
                   {!canAccessWorkspace ? (
-                    // Banner for Free user
                     <View className="p-4 rounded-2xl bg-[#FFFBF0] border border-[#F5D599] flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
                       <View className="w-full sm:flex-1 gap-1">
                         <View className="flex-row items-center gap-1.5">
@@ -2497,7 +2456,7 @@ export default function TripWizard() {
                                                   (normalizePlaceKey(it.place.name) === normalizePlaceKey(p.name) && it.place.category === p.category)
                                               );
                                               if (!match) {
-                                                const cost = p.estimated_cost || (p.price_level ? p.price_level * 50000 : 50000);
+                                                const cost = p.estimated_cost ?? null;
                                                 updated.push({
                                                   place: p,
                                                   pricing_option: 'auto',
@@ -2588,7 +2547,6 @@ export default function TripWizard() {
                                           (normalizePlaceKey(it.place.name) === normalizePlaceKey(place.name) && it.place.category === place.category)
                                         );
                                         const isInCart = Boolean(cartMatch);
-                                        const cost = place.estimated_cost || 50000;
                                         const isHovered = hoveredPoolPlaceId === place.id;
                                         const addedByText = cartMatch?.added_by_id === user?.id
                                           ? 'Bạn'
@@ -2636,7 +2594,7 @@ export default function TripWizard() {
                                                     </View>
                                                   )}
                                                   <Text className="text-xs font-extrabold text-emerald-700">
-                                                    {new Intl.NumberFormat('vi-VN').format(cost)} đ
+                                                    {formatPlacePrice(place)}
                                                   </Text>
                                                   {isInCart && (
                                                     <View className="px-1.5 py-0.5 rounded-md bg-emerald-100 border border-emerald-300">
@@ -2868,6 +2826,13 @@ export default function TripWizard() {
                             <Text className="text-sm font-bold text-white">AI xếp lịch từ giỏ ({cartItems.length} điểm)</Text>
                           </Pressable>
                         )}
+                        {isGroupDraftOwner && cartItems.length > 0 && (
+                          <Pressable testID="btn-open-trip-to-schedule" accessibilityRole="button"
+                            onPress={() => { void handleProScheduleSubmit('manual', cartItemsRef.current); }}
+                            className="self-start px-4 py-2.5 rounded-xl bg-brand-surface border border-brand-line">
+                            <Text className="text-sm font-bold text-brand-primary">Mở lịch trình để tự xếp</Text>
+                          </Pressable>
+                        )}
                         <GoogleCalendarWorkspace
                           cityName={destinationCity}
                           travelerCount={travelerCount}
@@ -2879,7 +2844,6 @@ export default function TripWizard() {
                           onEventsChange={handleCalendarEventsChange}
                           onEventDelta={handleEventDelta}
                           externalDelta={externalDelta}
-                          onSave={handleSaveCalendarWorkspace}
                           onBackToCollecting={handleBackToCollecting}
                           readOnly={false}
                           isOwner={isGroupDraftOwner}
@@ -3041,7 +3005,7 @@ export default function TripWizard() {
                   </View>
                 </View>
                 <Text style={{ fontSize: 11, color: '#7A5210', marginTop: 1 }} numberOfLines={1}>
-                  Dự tính: {new Intl.NumberFormat('vi-VN').format(currentCartTotal)} đ / Ngân sách:{' '}
+                  Dự tính: {formatPlaceCost(currentCartTotal)}{cartItems.some(item => item.custom_cost == null) ? ' (còn địa điểm chưa có mốc)' : ''} / Ngân sách:{' '}
                   {new Intl.NumberFormat('vi-VN').format(budgetTotal)} đ
                 </Text>
               </View>
@@ -3210,7 +3174,7 @@ export default function TripWizard() {
                   ['hotel', 'accommodation', 'homestay', 'resort'].includes(String(it.place.category || '').toLowerCase())
                 );
                 const nights = isHotel ? (item.nights || (hotelItems.length === 1 ? Math.max(1, nightsCount) : 1)) : 1;
-                const itemTotalCost = (Number(item.custom_cost) || 0) * nights;
+                const itemTotalCost = item.custom_cost == null ? null : item.custom_cost * nights;
 
                 return (
                   <View
@@ -3259,7 +3223,7 @@ export default function TripWizard() {
                         </Text>
                       ) : null}
                       <Text style={{ fontSize: 12, fontWeight: '700', color: BRAND_COLORS.primary, marginTop: 4 }}>
-                        💰 {new Intl.NumberFormat('vi-VN').format(itemTotalCost)} đ
+                        💰 {itemTotalCost == null ? formatPlacePrice(place) : formatPlaceCost(itemTotalCost)}
                         {isHotel && nights > 1 ? ` (${nights} đêm)` : ''}
                       </Text>
                     </View>

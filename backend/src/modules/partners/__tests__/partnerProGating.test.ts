@@ -219,7 +219,7 @@ describe('Atomic trip wallet calls', () => {
 });
 
 describe('Three wallet API isolation', () => {
-  it('updates Free remaining with a guarded missing-RPC fallback and rejects concurrent wallet changes', async () => {
+  it('rejects Free wallet mutations and guards concurrent Pro wallet changes', async () => {
     const originals = { from: supabaseAdmin.from, rpc: supabaseAdmin.rpc, channel: supabaseAdmin.channel };
     const handler = findRouteHandler(adminRouter, 'put', '/users/:id/credits');
     const initial = { id: 'user', role: 'user', quota_total: 3, quota_used: 3, pro_credits: 7, monthly_credits: 4, premium_until: '2027-10-20T00:00:00.000Z', is_premium: true };
@@ -246,18 +246,18 @@ describe('Three wallet API isolation', () => {
         };
         return query;
       };
-      const success = createMockReqRes({ user: { id: 'admin' }, params: { id: 'user' }, body: { mode: 'set', targetWallet: 'free', freeRemaining: 5 } });
+      const success = createMockReqRes({ user: { id: 'admin' }, params: { id: 'user' }, body: { mode: 'set', targetWallet: 'permanent', proCredits: 9 } });
       await handler(success.req, success.res);
       assert.equal(success.getStatus(), 200);
-      assert.equal(profile.quota_total, 8); assert.equal(profile.quota_used, 3);
-      assert.equal(profile.pro_credits, 7); assert.equal(profile.monthly_credits, 4);
-      assert.equal(success.getData().user.freeRemaining, 5);
+      assert.equal(profile.quota_total, 3); assert.equal(profile.quota_used, 3);
+      assert.equal(profile.pro_credits, 9); assert.equal(profile.monthly_credits, 4);
+      assert.equal(success.getData().user.freeRemaining, undefined);
       assert.equal(success.getData().user.rawMonthlyCredits, 4);
       conflict = true;
-      const race = createMockReqRes({ user: { id: 'admin' }, params: { id: 'user' }, body: { mode: 'adjust', targetWallet: 'free', freeDelta: 2 } });
+      const race = createMockReqRes({ user: { id: 'admin' }, params: { id: 'user' }, body: { mode: 'adjust', targetWallet: 'permanent', proDelta: 2 } });
       await handler(race.req, race.res);
-      assert.equal(race.getStatus(), 409); assert.equal(writes, 1); assert.equal(profile.quota_total, 8);
-      const invalid = createMockReqRes({ params: { id: 'user' }, body: { mode: 'set', freeRemaining: '4' } });
+      assert.equal(race.getStatus(), 409); assert.equal(writes, 1); assert.equal(profile.quota_total, 3);
+      const invalid = createMockReqRes({ params: { id: 'user' }, body: { mode: 'set', targetWallet: 'free', freeRemaining: 4 } });
       await handler(invalid.req, invalid.res); assert.equal(invalid.getStatus(), 400); assert.equal(writes, 1);
     } finally { supabaseAdmin.from = originals.from; supabaseAdmin.rpc = originals.rpc; supabaseAdmin.channel = originals.channel; }
   });

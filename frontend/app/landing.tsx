@@ -995,7 +995,7 @@ export default function Landing() {
             </Reveal>
             <Reveal delay={140}>
               <Text style={{ fontFamily: F.regular, fontSize: 14, lineHeight: 24, color: T.textMuted, maxWidth: 500 }}>
-                Dựa trên chiến lược Freemium và kết quả khảo sát người dùng. Các tính năng cao cấp dưới đây nằm trong định hướng phát triển và thương mại hóa trong tương lai của ViVu Planner.
+                Chọn gói ViVu Pro để lập lịch trình từ các địa điểm bạn chọn trên Live Map.
               </Text>
             </Reveal>
           </View>
@@ -1207,7 +1207,7 @@ export default function Landing() {
                 }]}
               >
                 <Text style={{ fontFamily: F.bold, fontSize: 15, color: T.ctaButtonText }}>
-                  {isLoggedIn ? 'Đến bảng điều khiển' : 'Bắt đầu miễn phí ngay hôm nay'}
+                  {isLoggedIn ? 'Đến bảng điều khiển' : 'Dùng thử ViVu Pro'}
                 </Text>
                 <ArrowRight size={16} color={T.ctaButtonText} />
               </Pressable>

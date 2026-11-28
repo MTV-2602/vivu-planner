@@ -12,7 +12,7 @@ export interface PlaceItem {
   lat: number;
   lng: number;
   price_level?: number;
-  estimated_cost?: number;
+  estimated_cost?: number | null;
   opening_hours?: string;
   social_review_quote?: string;
   social_review_url?: string;
@@ -28,17 +28,39 @@ export interface PlaceItem {
   location_verified?: boolean;
   coordinate_source?: string;
   duration_minutes?: number;
-  original_price?: number;
+  original_price?: number | string | null;
 }
 
 export function isProLocalPlace(place: PlaceItem): boolean {
   return Boolean(place.partner_id || place.is_partner || place.is_pro_partner || place.source === 'admin_partner' || place.i18n?.partner_id || place.i18n?.is_partner || place.i18n?.is_pro_partner || place.i18n?.source === 'admin_partner');
 }
 
+export const UNKNOWN_PLACE_PRICE = 'Chưa có mốc tham khảo';
+
+export function formatPlaceCost(cost: number | null | undefined): string {
+  return cost == null ? UNKNOWN_PLACE_PRICE : cost.toLocaleString('vi-VN') + ' đ';
+}
+
+export function formatPlacePrice(place: Pick<PlaceItem, 'estimated_cost' | 'original_price' | 'i18n'>): string {
+  const reference = place.original_price ?? place.i18n?.original_price;
+  if (typeof reference === 'number' && Number.isFinite(reference)) return formatPlaceCost(reference);
+  if (typeof reference === 'string' && /^(?:miễn phí|\d)[^<>&]*$/i.test(reference.trim())) return reference.trim();
+  return formatPlaceCost(place.estimated_cost);
+}
+
+export function withoutLegacyGeneratedPrice<T extends Pick<PlaceItem, 'id' | 'estimated_cost' | 'original_price' | 'i18n'>>(place: T): T {
+  if (typeof place.id !== 'string') return place;
+  if (/^p_[a-z0-9]+_(dining|cafe|hotel|attraction|experience)_/.test(place.id)
+    || (place.id.startsWith('partner_') && place.original_price == null && place.i18n?.original_price == null)) {
+    return place.estimated_cost == null ? place : { ...place, estimated_cost: null };
+  }
+  return place;
+}
+
 interface PlacePopupProps {
   place: PlaceItem | null;
   onClose: () => void;
-  onAddToCart: (place: PlaceItem, option: 'auto' | 'manual', customCost?: number) => void;
+  onAddToCart: (place: PlaceItem, option: 'auto' | 'manual', customCost?: number | null) => void;
 }
 
 export default function PlacePopup({ place, onClose, onAddToCart }: PlacePopupProps) {
@@ -48,7 +70,7 @@ export default function PlacePopup({ place, onClose, onAddToCart }: PlacePopupPr
 
   if (!place) return null;
 
-  const costValue = place.estimated_cost || (place.price_level ? place.price_level * 50000 : 50000);
+  const costValue = place.estimated_cost ?? null;
 
   const handleOpenGoogleMaps = () => {
     const url = place.google_map_url || (place.lat && place.lng ? `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name + ' ' + place.address)}`);
@@ -70,7 +92,8 @@ export default function PlacePopup({ place, onClose, onAddToCart }: PlacePopupPr
   };
 
   const handleConfirmAdd = () => {
-    const finalCost = pricingOption === 'manual' ? (parseInt(customCost.replace(/\D/g, ''), 10) || costValue) : costValue;
+    const manualAmount = customCost.replace(/\D/g, '');
+    const finalCost = pricingOption === 'manual' && manualAmount ? Number(manualAmount) : costValue;
     onAddToCart(place, pricingOption, finalCost);
   };
 
@@ -181,7 +204,7 @@ export default function PlacePopup({ place, onClose, onAddToCart }: PlacePopupPr
         <View>
           <Text style={{ fontFamily: 'BeVietnamPro_400Regular', fontSize: 11, color: '#6E7B70' }}>Giá ước tính</Text>
           <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 15, color: '#0f4c5c' }}>
-            {costValue.toLocaleString('vi-VN')} đ
+            {formatPlacePrice(place)}
           </Text>
         </View>
 
@@ -222,7 +245,7 @@ export default function PlacePopup({ place, onClose, onAddToCart }: PlacePopupPr
             }}
           >
             <Text style={{ fontFamily: 'BeVietnamPro_600SemiBold', fontSize: 12, color: pricingOption === 'auto' ? '#FFFFFF' : '#1B2420' }}>
-              Giá quán ({costValue.toLocaleString('vi-VN')}đ)
+              Giá tham khảo
             </Text>
           </Pressable>
 
@@ -248,7 +271,7 @@ export default function PlacePopup({ place, onClose, onAddToCart }: PlacePopupPr
             <TextInput
               value={customCost}
               onChangeText={setCustomCost}
-              placeholder={`${costValue}`}
+              placeholder={costValue != null ? String(costValue) : 'Nhập chi phí'}
               keyboardType="numeric"
               style={{
                 flex: 1,
