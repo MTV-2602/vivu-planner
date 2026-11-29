@@ -1,9 +1,16 @@
 import { Router, Request, Response } from 'express';
 import { supabaseAdmin } from '../../config/supabase';
 import { requireAuth } from '../../middleware/requireAuth';
+import { asyncHandler } from '../../utils/asyncHandler';
 import { generateAndStoreOtp, verifyOtp, clearOtp, sendPasswordResetOtpEmail } from './auth.service';
 
 const router = Router();
+
+router.post('/google-pro-trial', requireAuth, asyncHandler(async (req, res) => {
+  const { data, error } = await supabaseAdmin.rpc('claim_google_pro_trial', { p_user_id: req.user.id });
+  if (error) throw new Error('Không kiểm tra được lượt Pro dùng thử.', { cause: error });
+  return res.json({ status: data });
+}));
 
 /**
  * POST /api/auth/forgot-password

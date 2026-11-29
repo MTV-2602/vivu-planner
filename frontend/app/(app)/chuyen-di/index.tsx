@@ -26,6 +26,7 @@ import ProfileModal from '../../../components/ProfileModal';
 import JoinTripByCodeModal from '../../../components/JoinTripByCodeModal';
 import AnnualFamilyModal from '../../../components/AnnualFamilyModal';
 import PageAds from '../../../components/common/PageAds';
+import NotificationBell from '../../../components/NotificationBell';
 import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { formatHeaderChip } from '../../../lib/plans';
 import notify from '../../../lib/notify';
@@ -421,6 +422,7 @@ export default function Dashboard() {
                 </Pressable>
               )}
 
+              <NotificationBell light />
               {/* Nút Profile / Avatar */}
               <Pressable
                 accessibilityRole="button"
@@ -514,6 +516,7 @@ export default function Dashboard() {
 
             <View className="flex-row items-center gap-2" style={{ flexShrink: 1, minWidth: 0 }}>
               <SystemClock variant="light" />
+              <NotificationBell light />
               {(() => {
                 const chip = formatHeaderChip(paymentStatus);
                 const isProUser = !!paymentStatus?.isPremium || (paymentStatus?.pro_credits || 0) > 0 || (paymentStatus?.monthly_credits || 0) > 0;

@@ -55,6 +55,7 @@ import ConfirmModal from '../../../components/ConfirmModal';
 import ReportModal from '../../../components/ReportModal';
 import PhotoTheaterModal from '../../../components/PhotoTheaterModal';
 import PageAds from '../../../components/common/PageAds';
+import NotificationBell from '../../../components/NotificationBell';
 import ReactionsListModal from '../../../components/ReactionsListModal';
 import {
   BRAND_COLORS,
@@ -744,6 +745,7 @@ export default function CommunityFeedScreen() {
           {/* Right Actions */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMobile ? 6 : 12 }}>
             {!isMobile && <SystemClock variant="light" />}
+            <NotificationBell light />
             {hasProBadge && <FeedProBadge />}
 
             {/* Profile Button */}

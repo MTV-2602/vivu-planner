@@ -4,9 +4,11 @@ import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase, getRoleFromToken } from '../lib/supabase';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserRole, isUserPremium, getSiteOrigin } from '../constants';
 import { clearCache } from '../lib/cache';
+import { api } from '../lib/api';
+import notify from '../lib/notify';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -20,6 +22,7 @@ export interface UserProfile {
   premium_until: string | null;
   quota_total:   number;
   quota_used:    number;
+  pro_trial_granted?: boolean;
   preferences?:  string[];
 }
 
@@ -76,6 +79,10 @@ function useAuthState(): AuthState {
 
       const { data: userData } = await supabase.auth.getUser();
       const meta = userData?.user?.user_metadata || {};
+      const refreshedUser = userData?.user;
+      if (refreshedUser?.id === userId) {
+        setSession(current => current?.user.id === userId ? { ...current, user: refreshedUser } : current);
+      }
 
       if (data) {
         setProfile({
@@ -85,19 +92,23 @@ function useAuthState(): AuthState {
       } else {
         const user = userData.user;
         if (user) {
-          const newProfile: UserProfile = {
+          const details = {
             id: user.id,
             full_name: user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Người dùng ViVu',
             avatar_url: user.user_metadata?.avatar_url || user.user_metadata?.picture || null,
             phone: null,
+          };
+          await supabase.from('profiles').upsert(details, { ignoreDuplicates: true });
+          const { data: stored } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+          setProfile(stored ?? {
+            ...details,
             role: UserRole.USER,
             is_premium: false,
             premium_until: null,
-            quota_total: 5,
+            quota_total: 3,
             quota_used: 0,
-          };
-          await supabase.from('profiles').upsert(newProfile);
-          setProfile(newProfile);
+            pro_trial_granted: false,
+          });
         } else {
           setProfile(null);
         }
@@ -147,7 +158,10 @@ function useAuthState(): AuthState {
       const pEmail = user.email.toLowerCase();
       if (gEmail && pEmail && gEmail !== pEmail) {
         // Huy lien ket tren Supabase server vi email khong trung khop
-        supabase.auth.unlinkIdentity(rawGoogleIdentity).then(async () => {
+        supabase.auth.unlinkIdentity(rawGoogleIdentity).then(async ({ error }) => {
+          if (error) throw error;
+          const message = 'Hãy chọn tài khoản Google có cùng email đăng ký ViVu.';
+          notify.error(message);
           if (typeof window !== 'undefined' && window.localStorage) {
             window.localStorage.setItem(
               'vivu_link_error',
@@ -183,6 +197,28 @@ function useAuthState(): AuthState {
   })();
 
   const isPremium = isUserPremium(profile);
+  const sessionUserId = session?.user.id;
+  const trial = useQuery({
+    queryKey: ['google-pro-trial', sessionUserId],
+    queryFn: async ({ signal }) => (await api.post<{
+      status: 'granted' | 'already_granted' | 'google_required' | 'google_used' | 'ineligible';
+    }>('/auth/google-pro-trial', {}, { signal })).data,
+    enabled: Boolean(sessionUserId && isGoogleLinked && !isAdmin),
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+  const trialStatus = trial.data?.status;
+  useEffect(() => {
+    if (!sessionUserId || !isGoogleLinked) return;
+    if (trialStatus === 'granted') {
+      notify.success('Liên kết Google thành công. Bạn đã nhận 1 lượt ViVu Pro!');
+      void fetchProfile(sessionUserId);
+      void queryClient.invalidateQueries({ queryKey: ['payment-status', sessionUserId] });
+      void queryClient.invalidateQueries({ queryKey: ['notification-inbox', sessionUserId] });
+    } else if (trialStatus === 'google_used') {
+      notify.info('Tài khoản Google này đã từng nhận lượt ViVu Pro dùng thử.');
+    }
+  }, [fetchProfile, isGoogleLinked, queryClient, sessionUserId, trialStatus]);
 
   const signOut = async () => {
     await supabase.auth.signOut();
@@ -218,6 +254,7 @@ function useAuthState(): AuthState {
       provider: 'google',
       options: {
         redirectTo,
+        skipBrowserRedirect: Platform.OS !== 'web',
         queryParams: {
           access_type: 'offline',
           prompt: 'consent',
@@ -230,11 +267,19 @@ function useAuthState(): AuthState {
       const res = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
       if (res.type === 'success' && res.url) {
         const parsed = Linking.parse(res.url);
-        if (parsed.queryParams?.error_description) {
-          throw new Error(String(parsed.queryParams.error_description));
-        }
-        if (parsed.queryParams?.error) {
-          throw new Error(String(parsed.queryParams.error));
+        const fragment = new URLSearchParams(res.url.split('#')[1] ?? '');
+        const callbackError = parsed.queryParams?.error_description ?? fragment.get('error_description')
+          ?? parsed.queryParams?.error ?? fragment.get('error');
+        if (callbackError) throw new Error(String(callbackError));
+        const code = parsed.queryParams?.code;
+        const accessToken = fragment.get('access_token');
+        const refreshToken = fragment.get('refresh_token');
+        if (typeof code === 'string') {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+        } else if (accessToken && refreshToken) {
+          const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+          if (error) throw error;
         }
       }
       await refreshSession();

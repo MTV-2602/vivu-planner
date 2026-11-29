@@ -15,6 +15,7 @@ import ConfirmModal from '../../components/ConfirmModal';
 import EditProfileModal from '../../components/EditProfileModal';
 import ChangePasswordModal from '../../components/ChangePasswordModal';
 import ReactionsListModal from '../../components/ReactionsListModal';
+import NotificationBell from '../../components/NotificationBell';
 
 interface TripItem {
   id: string;
@@ -44,10 +45,21 @@ export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const compactProfile = useWindowDimensions().width < 420;
-  const { session, user, profile, signOut, refreshProfile } = useAuth();
+  const { session, user, profile, signOut, refreshProfile, isGoogleLinked, linkGoogleAccount } = useAuth();
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
   const { paymentStatus, isPending: isPaymentPending, isError: isPaymentError } = usePaymentStatus();
   const [webDisplaySize, setWebDisplaySize] = useState<WebDisplaySize>(100);
   const [webColor, setWebColor] = useState(DEFAULT_WEB_COLOR);
+  const startGoogleLink = async () => {
+    setLinkingGoogle(true);
+    try {
+      await linkGoogleAccount();
+    } catch (error) {
+      notify.error(error instanceof Error ? error.message : 'Không liên kết được Google. Vui lòng thử lại.');
+    } finally {
+      setLinkingGoogle(false);
+    }
+  };
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     setWebDisplaySize(readWebDisplaySize(user?.id));
@@ -217,7 +229,8 @@ export default function ProfileScreen() {
           Hồ Sơ Cá Nhân
         </Text>
 
-        <View style={{ minWidth: 80, alignItems: 'flex-end' }}>
+        <View style={{ minWidth: 80, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'flex-end' }}>
+          <NotificationBell />
           <Pressable
             testID="btn-header-signout"
             onPress={signOut}
@@ -390,6 +403,29 @@ export default function ProfileScreen() {
               </View>
             </Pressable>
           </View>
+        </View>
+
+        <View className="mb-6 gap-3 rounded-2xl border border-brand-line p-5" style={{ backgroundColor: WEB_THEME.card }}>
+          <Text className="font-display text-base font-bold text-brand-primary">Liên kết tài khoản Google</Text>
+          {isGoogleLinked ? (
+            <Text className="text-sm text-brand-textSoft">
+              {profile?.pro_trial_granted ? 'Đã liên kết Google và đã nhận lượt Pro dùng thử.' : 'Tài khoản đã liên kết Google.'}
+            </Text>
+          ) : (
+            <>
+              <Text className="text-sm text-brand-textSoft">
+                {profile?.pro_trial_granted
+                  ? 'Dùng tài khoản Google có cùng email để đăng nhập nhanh.'
+                  : 'Liên kết Google có cùng email đăng ký để nhận 1 lượt ViVu Pro dùng thử.'}
+              </Text>
+              <Pressable accessibilityRole="button" onPress={startGoogleLink} disabled={linkingGoogle}
+                className="min-h-11 self-start justify-center rounded-xl bg-brand-primary px-4">
+                <Text className="text-sm font-semibold text-white">
+                  {linkingGoogle ? 'Đang liên kết…' : 'Liên kết với Google'}
+                </Text>
+              </Pressable>
+            </>
+          )}
         </View>
 
         {Platform.OS === 'web' && user?.id && (

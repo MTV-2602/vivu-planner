@@ -17,6 +17,7 @@ import {
   Compass,
   FileText,
   Megaphone,
+  Bell,
   Key,
   Handshake,
   LogOut,
@@ -46,6 +47,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { key: 'trips', label: 'Chuyến đi', path: APP_ROUTES.ADMIN_TRIPS, icon: Compass },
   { key: 'posts', label: 'Bài đăng', path: APP_ROUTES.ADMIN_POSTS, icon: FileText },
   { key: 'ads', label: 'Quảng cáo', path: APP_ROUTES.ADMIN_ADS, icon: Megaphone },
+  { key: 'notifications', label: 'Thông báo', path: APP_ROUTES.ADMIN_NOTIFICATIONS, icon: Bell },
   { key: 'keys', label: 'AI & API Keys', path: APP_ROUTES.ADMIN_KEYS, icon: Key },
   { key: 'partners', label: 'Địa điểm bản địa', path: APP_ROUTES.ADMIN_PARTNERS, icon: Handshake },
 ];
