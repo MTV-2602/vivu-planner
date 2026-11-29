@@ -86,16 +86,3 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - **Commit Message BẮT BUỘC dùng Tiếng Việt CÓ DẤU:**
   - Tiêu đề và nội dung commit phải viết bằng **Tiếng Việt có dấu**, diễn đạt chuẩn xác, rõ ràng, phản ánh đúng bản chất các thay đổi, ngắn gọn đủ ý.
 
-## 7. Quy tắc Quản Lý Media & Dọn Dẹp File Kiểm Thử (Bắt buộc tuân thủ)
-
-- **Thư mục lưu trữ media kiểm thử tập trung (`test/`):**
-  - Mọi ảnh chụp màn hình (`.png`, `.jpg`), video ghi hình session (`.webp`, `.mp4`) hoặc artifacts phát sinh khi kiểm thử BẮT BUỘC phải lưu tập trung vào thư mục `test/` tại thư mục gốc của dự án.
-  - Thư mục `test/` này BẮT BUỘC phải được khai báo trong `.gitignore` để **TUYỆT ĐỐI KHÔNG đẩy lên Git/GitHub**.
-- **Cơ chế tự động làm mới (Reset thư mục `test/` mỗi lần chạy):**
-  - Trước mỗi lần Agent thực hiện kiểm thử mới, BẮT BUỘC phải tự động xóa sạch toàn bộ ảnh/video cũ trong thư mục `test/` để tránh rối mắt, đè nhầm kết quả cũ, và chỉ lưu lại bằng chứng của lần chạy mới nhất.
-  - Khi người dùng đã duyệt hoàn tất và chuyển sang làm task khác, chủ động dọn dẹp thư mục `test/` nếu không còn nhu cầu đối soát.
-- **Tuyệt đối KHÔNG lưu lại script test / debug tạm bợ trong dự án:**
-  - Khi viết các script chạy thử nghiệm, test Playwright, debug tạm thời (như `test_*.js`, `debug_*.js`, `capture_*.js`,...): Sau khi hoàn thành việc kiểm thử hoặc khi người dùng đã duyệt/chuyển qua task khác, BẮT BUỘC PHẢI XÓA SẠCH các file này khỏi thư mục dự án (`scripts/`, `backend/`, `frontend/`,...). Tuyệt đối không commit các file test tạm bợ này vào git.
-- **Giữ sạch tuyệt đối cây thư mục làm việc:**
-  - Luôn kiểm tra `git status` và dọn sạch các file rác, file `.tmp`, file log, các tệp dư thừa trong thư mục build (`dist/`, `build/`) trước khi kết thúc task.
-
