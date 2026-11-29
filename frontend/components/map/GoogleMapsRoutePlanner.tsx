@@ -552,11 +552,11 @@ export default function GoogleMapsRoutePlanner({
       {/* ── TOP HEADER: TIÊU ĐỀ LỘ TRÌNH VÀ THANH CHỌN PHƯƠNG TIỆN ── */}
       <View style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(27,36,32,0.08)', backgroundColor: '#FAFAFA' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%' }}>
             <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: '#1A73E8', alignItems: 'center', justifyContent: 'center' }}>
               <MapPin size={18} color="#FFFFFF" />
             </View>
-            <View>
+            <View style={{ flexShrink: 1, minWidth: 0 }}>
               <Text style={{ fontSize: 16, fontWeight: '800', color: '#1B2420', fontFamily: 'Lora_700Bold' }}>
                 Lộ trình Google Maps {dayNumber ? `· Ngày ${dayNumber}` : ''}
               </Text>
@@ -601,7 +601,7 @@ export default function GoogleMapsRoutePlanner({
         </View>
 
         {/* Transit Mode Tabs (Driving, Motorcycle, Transit, Walking) */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, borderTopColor: 'rgba(27,36,32,0.06)', paddingTop: 10 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, borderTopWidth: 1, borderTopColor: 'rgba(27,36,32,0.06)', paddingTop: 10 }}>
           <Pressable
             testID="transit-mode-driving"
             onPress={() => setSelectedTransit('driving')}
@@ -609,8 +609,8 @@ export default function GoogleMapsRoutePlanner({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
+              paddingHorizontal: 8,
+              minHeight: 44,
               borderRadius: 8,
               backgroundColor: selectedTransit === 'driving' ? '#E8F0FE' : 'transparent',
               borderWidth: 1,
@@ -631,8 +631,8 @@ export default function GoogleMapsRoutePlanner({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
+              paddingHorizontal: 8,
+              minHeight: 44,
               borderRadius: 8,
               backgroundColor: selectedTransit === 'motorcycle' ? '#E8F0FE' : 'transparent',
               borderWidth: 1,
@@ -653,8 +653,8 @@ export default function GoogleMapsRoutePlanner({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
+              paddingHorizontal: 8,
+              minHeight: 44,
               borderRadius: 8,
               backgroundColor: selectedTransit === 'walking' ? '#E8F0FE' : 'transparent',
               borderWidth: 1,
@@ -675,8 +675,8 @@ export default function GoogleMapsRoutePlanner({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
+              paddingHorizontal: 8,
+              minHeight: 44,
               borderRadius: 8,
               backgroundColor: selectedTransit === 'transit' ? '#E8F0FE' : 'transparent',
               borderWidth: 1,
@@ -905,17 +905,18 @@ export default function GoogleMapsRoutePlanner({
             </View>
 
             {/* Action Buttons: Gửi tới điện thoại & Sao chép liên kết */}
-            <View style={{ flexDirection: 'row', gap: 8, borderTopWidth: 1, borderTopColor: 'rgba(27,36,32,0.06)', paddingTop: 10 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, borderTopWidth: 1, borderTopColor: 'rgba(27,36,32,0.06)', paddingTop: 10 }}>
               <Pressable
                 testID="btn-copy-route-link"
                 onPress={handleCopyLink}
                 style={{
-                  flex: 1,
+                  flexGrow: 1,
+                  flexBasis: 125,
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 6,
-                  paddingVertical: 8,
+                  minHeight: 44,
                   borderRadius: 8,
                   borderWidth: 1,
                   borderColor: 'rgba(27,36,32,0.12)',
@@ -940,12 +941,13 @@ export default function GoogleMapsRoutePlanner({
                 testID="btn-open-real-gmaps"
                 onPress={() => Linking.openURL(googleMapsDirectionsUrl)}
                 style={{
-                  flex: 1,
+                  flexGrow: 1,
+                  flexBasis: 125,
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 6,
-                  paddingVertical: 8,
+                  minHeight: 44,
                   borderRadius: 8,
                   backgroundColor: '#1A73E8',
                   cursor: 'pointer' as any,

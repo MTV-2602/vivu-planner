@@ -973,6 +973,7 @@ export default function AuthScreen({ mode }: Props) {
                 ref={turnstileRef}
                 siteKey={turnstileSiteKey}
                 action={isSignUp ? 'signup' : 'login'}
+                size={Platform.OS === 'web' && width < 360 ? 'compact' : 'normal'}
                 onSuccess={(token) => {
                   setCaptchaToken(token);
                   setErrorMsg('');
@@ -1081,7 +1082,6 @@ export default function AuthScreen({ mode }: Props) {
             style={(Platform.OS === 'web' ? {
               position: 'fixed' as any,
               top: 0, left: 0, right: 0, bottom: 0,
-              width: '100vw' as any, height: '100vh' as any,
               zIndex: 9999, justifyContent: 'center', alignItems: 'center',
               backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)',
               padding: 16,
@@ -1096,6 +1096,7 @@ export default function AuthScreen({ mode }: Props) {
                 borderRadius: 24,
                 width: '100%',
                 maxWidth: 480,
+                maxHeight: '100%',
                 overflow: 'hidden',
                 borderWidth: 1,
                 borderColor: '#E2E8F0',
@@ -1107,25 +1108,27 @@ export default function AuthScreen({ mode }: Props) {
               }}
             >
               {/* Modal Header */}
-              <View style={{ backgroundColor: '#0f4c5c', paddingHorizontal: 24, paddingVertical: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ backgroundColor: '#0f4c5c', paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' }}>
                     <Mail size={20} color="#FFFFFF" />
                   </View>
-                  <View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={{ fontSize: 17, fontWeight: '800', color: '#ffffff' }}>Xác thực tài khoản</Text>
                     <Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)' }}>Kích hoạt tài khoản ViVu Planner</Text>
                   </View>
                 </View>
                 <Pressable
                   onPress={handleChangeEmailInSignupModal}
-                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đóng xác thực tài khoản"
+                  style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <X size={18} color="#ffffff" />
                 </Pressable>
               </View>
 
-              <View style={{ padding: 24, gap: 16 }}>
+              <ScrollView style={{ flexGrow: 0, minHeight: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
                 {/* Thông báo lỗi / thành công */}
                 {signupOtpError ? (
                   <View style={{ backgroundColor: '#FEF2F2', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FECACA', flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -1187,7 +1190,7 @@ export default function AuthScreen({ mode }: Props) {
                   )}
                 </Pressable>
 
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
                   <Pressable
                     onPress={handleResendSignupOtp}
                     disabled={!canResend || signupOtpLoading}
@@ -1207,7 +1210,7 @@ export default function AuthScreen({ mode }: Props) {
                     </Text>
                   </Pressable>
                 </View>
-              </View>
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -1220,7 +1223,6 @@ export default function AuthScreen({ mode }: Props) {
             style={(Platform.OS === 'web' ? {
               position: 'fixed' as any,
               top: 0, left: 0, right: 0, bottom: 0,
-              width: '100vw' as any, height: '100vh' as any,
               zIndex: 9999, justifyContent: 'center', alignItems: 'center',
               backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)',
               padding: 16,
@@ -1235,6 +1237,7 @@ export default function AuthScreen({ mode }: Props) {
                 borderRadius: 24,
                 width: '100%',
                 maxWidth: 480,
+                maxHeight: '100%',
                 overflow: 'hidden',
                 borderWidth: 1,
                 borderColor: '#E2E8F0',
@@ -1246,25 +1249,27 @@ export default function AuthScreen({ mode }: Props) {
               }}
             >
               {/* Modal Header */}
-              <View style={{ backgroundColor: '#1B3A2D', paddingHorizontal: 24, paddingVertical: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ backgroundColor: '#1B3A2D', paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(110,231,183,0.2)', alignItems: 'center', justifyContent: 'center' }}>
                     <KeyRound size={20} color="#6EE7B7" />
                   </View>
-                  <View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={{ fontSize: 17, fontWeight: '800', color: '#ffffff' }}>Quên Mật Khẩu</Text>
                     <Text style={{ fontSize: 12, color: '#A7F3D0' }}>Khôi phục quyền truy cập tài khoản</Text>
                   </View>
                 </View>
                 <Pressable
                   onPress={() => setShowForgotModal(false)}
-                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đóng quên mật khẩu"
+                  style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <X size={18} color="#ffffff" />
                 </Pressable>
               </View>
 
-              <View style={{ padding: 24, gap: 16 }}>
+              <ScrollView style={{ flexGrow: 0, minHeight: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
                 {/* Thông báo lỗi / thành công */}
                 {forgotError ? (
                   <View style={{ backgroundColor: '#FEF2F2', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FECACA', flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -1414,7 +1419,7 @@ export default function AuthScreen({ mode }: Props) {
                     </Pressable>
                   </View>
                 )}
-              </View>
+              </ScrollView>
             </View>
           </View>
         </Modal>

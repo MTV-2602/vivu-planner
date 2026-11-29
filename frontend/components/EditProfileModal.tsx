@@ -210,14 +210,15 @@ export default function EditProfileModal({
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              paddingHorizontal: 24,
-              paddingVertical: 18,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              gap: 8,
               borderBottomWidth: 1,
               borderBottomColor: '#F1F5F9',
               backgroundColor: '#FBF5EA',
             }}
           >
-            <View>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ fontFamily: 'Lora_700Bold', fontSize: 18, color: '#1B2420' }}>
                 Chỉnh Sửa Hồ Sơ Cá Nhân
               </Text>
@@ -229,10 +230,12 @@ export default function EditProfileModal({
             <Pressable
               testID="btn-close-edit-profile"
               onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Đóng chỉnh sửa hồ sơ"
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 17,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 backgroundColor: 'rgba(27,36,32,0.06)',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -244,8 +247,8 @@ export default function EditProfileModal({
           </View>
 
           <ScrollView keyboardShouldPersistTaps="handled"
-            style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18 }}
-            contentContainerStyle={{ gap: 16, paddingBottom: 28 }}
+            style={{ flexGrow: 0, minHeight: 0 }}
+            contentContainerStyle={{ gap: 16, padding: 16 }}
           >
             {/* Status Messages */}
             {!!errorMsg && (
@@ -424,7 +427,7 @@ export default function EditProfileModal({
 
             {/* Preferences Section */}
             <View style={{ gap: 10 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ fontSize: 13, fontWeight: '700', color: '#1B2420' }}>
                   Sở thích du lịch ({selectedPrefs.length})
                 </Text>
@@ -548,6 +551,7 @@ export default function EditProfileModal({
           <View
             style={{
               flexDirection: 'row',
+              flexWrap: 'wrap',
               justifyContent: 'flex-end',
               gap: 10,
               paddingHorizontal: 22,

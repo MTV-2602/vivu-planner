@@ -116,19 +116,13 @@ export default function AdminShell({ children }: AdminShellProps) {
   return (
     <AdminToastProvider>
       <AdminShellContext.Provider value={{ inShell: true }}>
-        <View className="flex-1 flex-col lg:flex-row bg-brand-bg w-full h-full min-h-screen">
+        <View className="flex-1 bg-brand-bg w-full min-h-0" style={{ flexDirection: isDesktop ? 'row' : 'column' }}>
           {/* ======================================================== */}
           {/* DESKTOP SIDEBAR (width >= 1024px)                        */}
           {/* ======================================================== */}
           {isDesktop && (
             <View
               className="w-64 bg-white border-r border-brand-line/40 flex-col justify-between shrink-0 select-none shadow-xs"
-              style={{
-                height: '100vh' as any,
-                maxHeight: '100vh' as any,
-                position: Platform.OS === 'web' ? ('sticky' as any) : undefined,
-                top: 0,
-              }}
             >
               {/* Brand Header */}
               <View className="p-5 border-b border-brand-line/20 shrink-0">
@@ -219,7 +213,9 @@ export default function AdminShell({ children }: AdminShellProps) {
               <View className="px-4 py-3 flex-row items-center justify-between" style={{ paddingTop: (insets.top || 0) + 12 }}>
                 <Pressable
                   onPress={() => setMobileDrawerOpen(true)}
-                  className="p-2 rounded-xl hover:bg-slate-100 border border-brand-line/40"
+                  accessibilityRole="button"
+                  accessibilityLabel="Mở menu quản trị"
+                  className="w-11 h-11 items-center justify-center rounded-xl hover:bg-slate-100 border border-brand-line/40"
                   style={{ cursor: 'pointer' as any }}
                 >
                   <Menu size={20} color={BRAND_COLORS.text} />
@@ -237,7 +233,7 @@ export default function AdminShell({ children }: AdminShellProps) {
 
                 <Pressable
                   onPress={() => signOut()}
-                  className="p-2 rounded-xl bg-red-50/80 border border-red-200"
+                  className="w-11 h-11 items-center justify-center rounded-xl bg-red-50/80 border border-red-200"
                   style={{ cursor: 'pointer' as any }}
                   accessibilityLabel="Đăng xuất"
                 >
@@ -324,7 +320,9 @@ export default function AdminShell({ children }: AdminShellProps) {
                   </View>
                   <Pressable
                     onPress={() => setMobileDrawerOpen(false)}
-                    className="p-1 rounded-lg hover:bg-slate-100"
+                    accessibilityRole="button"
+                    accessibilityLabel="Đóng menu quản trị"
+                    className="w-11 h-11 items-center justify-center rounded-lg hover:bg-slate-100"
                   >
                     <X size={20} color={BRAND_COLORS.textMuted} />
                   </Pressable>
@@ -381,7 +379,7 @@ export default function AdminShell({ children }: AdminShellProps) {
           {/* ======================================================== */}
           {/* MAIN CONTENT AREA                                        */}
           {/* ======================================================== */}
-          <View className="flex-1 h-full overflow-hidden bg-brand-bg">
+          <View className="flex-1 min-w-0 min-h-0 overflow-hidden bg-brand-bg">
             {children}
           </View>
         </View>

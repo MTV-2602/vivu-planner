@@ -315,7 +315,7 @@ export default function AdminRevenuePage() {
         title="Doanh thu & Giao dịch"
         description="Thống kê thanh toán, phân bổ gói cước và quản lý chi tiết đơn hàng"
         action={
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-2 max-w-full">
             <RangeSelector value={range} onChange={setRange} />
             <Button
               variant="outline"
@@ -510,7 +510,7 @@ export default function AdminRevenuePage() {
                 </View>
 
                 {/* Show all status switch */}
-                <View className="flex-row items-center gap-2">
+                <View className="flex-row items-center gap-2 max-w-full">
                   <Switch
                     value={showAllStatus}
                     onValueChange={(val) => {
@@ -524,11 +524,12 @@ export default function AdminRevenuePage() {
 
               {/* Filter chips by method and plan */}
               <View className="flex-row flex-wrap items-center gap-3 pt-1">
-                <View className="flex-row items-center gap-1.5 flex-1 min-w-[280px]">
+                <View className="flex-row items-center gap-1.5 grow shrink basis-[280px] min-w-0">
                   <Text className="text-[11px] font-bold text-brand-textMuted uppercase shrink-0">
                     Cổng:
                   </Text>
                   <FilterChips
+                    className="min-w-0 flex-1"
                     size="sm"
                     options={methodOptions}
                     value={selectedMethod}
@@ -539,11 +540,12 @@ export default function AdminRevenuePage() {
                   />
                 </View>
 
-                <View className="flex-row items-center gap-1.5 flex-1 min-w-[280px]">
+                <View className="flex-row items-center gap-1.5 grow shrink basis-[280px] min-w-0">
                   <Text className="text-[11px] font-bold text-brand-textMuted uppercase shrink-0">
                     Gói:
                   </Text>
                   <FilterChips
+                    className="min-w-0 flex-1"
                     size="sm"
                     options={planOptions}
                     value={selectedPlan}

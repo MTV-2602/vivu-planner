@@ -36,8 +36,8 @@ export default function Modal({
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onClose} />
         <View
-          className={`w-11/12 max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-brand-line/40 overflow-hidden ${className}`}
-          style={{ maxWidth, zIndex: 1 }}
+          className={`w-11/12 bg-white rounded-2xl shadow-2xl border border-brand-line/40 overflow-hidden ${className}`}
+          style={{ maxWidth, maxHeight: '90%', zIndex: 1 }}
         >
           {(title || subtitle) && (
             <View className="flex-row items-center justify-between p-4 border-b border-brand-line/20 bg-white">
@@ -55,8 +55,9 @@ export default function Modal({
               </View>
               <Pressable
                 onPress={onClose}
-                hitSlop={8}
-                className="p-1 rounded-lg hover:bg-slate-100"
+                accessibilityRole="button"
+                accessibilityLabel="Đóng hộp thoại"
+                className="w-11 h-11 items-center justify-center rounded-lg hover:bg-slate-100"
                 style={{ cursor: 'pointer' as any }}
               >
                 <X size={18} color={BRAND_COLORS.textMuted} />
@@ -64,12 +65,12 @@ export default function Modal({
             </View>
           )}
 
-          <ScrollView className="p-4 flex-1" contentContainerStyle={{ gap: 16 }}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, minHeight: 0 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
             {children}
           </ScrollView>
 
           {footer && (
-            <View className="p-4 border-t border-brand-line/20 bg-slate-50 flex-row justify-end gap-2">
+            <View className="p-4 border-t border-brand-line/20 bg-slate-50 flex-row flex-wrap justify-end gap-2">
               {footer}
             </View>
           )}

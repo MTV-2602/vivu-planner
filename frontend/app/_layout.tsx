@@ -16,6 +16,7 @@ import {
   Roboto_700Bold,
 } from '@expo-google-fonts/roboto';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import BrandSplash from '../components/loading/BrandSplash';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
 import ToastHost from '../components/ToastHost';
@@ -63,12 +64,14 @@ export default function RootLayout() {
   // AuthProvider bọc cả splash và Stack để khởi tạo session song song khi tải font
   // ToastHost render một lần duy nhất bên ngoài Stack để hiển thị toast toàn cục
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <WebDisplaySettings />
-        {fontsLoaded ? <Stack screenOptions={{ headerShown: false }} /> : <BrandSplash />}
-        <ToastHost />
-      </AuthProvider>
-    </QueryClientProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <WebDisplaySettings />
+          {fontsLoaded ? <Stack screenOptions={{ headerShown: false }} /> : <BrandSplash />}
+          <ToastHost />
+        </AuthProvider>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
   );
 }

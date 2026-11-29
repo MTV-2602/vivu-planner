@@ -344,7 +344,6 @@ export default function CreatePostModal({
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text style={{ fontSize: 20 }}>✍️</Text>
                 <Text
-                  numberOfLines={1}
                   style={{
                     fontFamily: 'Lora_700Bold',
                     fontSize: 18,
@@ -365,8 +364,13 @@ export default function CreatePostModal({
 
             <Pressable
               onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Đóng đăng bài"
               style={({ pressed }) => [{
-                padding: 6,
+                width: 44,
+                height: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
                 borderRadius: 12,
                 backgroundColor: pressed ? '#EAE5D9' : 'transparent',
               }]}
@@ -377,7 +381,7 @@ export default function CreatePostModal({
 
           {/* Body Form */}
           <ScrollView keyboardShouldPersistTaps="handled"
-            style={{ width: '100%' }}
+            style={{ width: '100%', minHeight: 0 }}
             contentContainerStyle={{ padding: 16, gap: 16 }}
           >
             {/* Error & Success Notification */}
@@ -998,6 +1002,7 @@ export default function CreatePostModal({
                     onPress={() => fileInputRef.current?.click()}
                     disabled={uploadingMedia}
                     style={{
+                      maxWidth: '100%',
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 6,
@@ -1015,7 +1020,7 @@ export default function CreatePostModal({
                     ) : (
                       <Upload size={16} color="#1E293B" />
                     )}
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#1E293B' }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#1E293B', flexShrink: 1 }}>
                       {uploadingMedia ? (uploadProgressText || 'Đang tải lên...') : 'Tải nhiều ảnh/video từ máy (Chọn cùng lúc)'}
                     </Text>
                   </Pressable>
@@ -1161,6 +1166,7 @@ export default function CreatePostModal({
               borderTopWidth: 1,
               borderTopColor: 'rgba(27,36,32,0.08)',
               flexDirection: 'row',
+              flexWrap: 'wrap',
               justifyContent: 'flex-end',
               gap: 12,
               backgroundColor: '#FFFFFF',
@@ -1171,7 +1177,8 @@ export default function CreatePostModal({
               disabled={submitting}
               style={{
                 paddingHorizontal: 16,
-                paddingVertical: 10,
+                minHeight: 44,
+                justifyContent: 'center',
                 borderRadius: 12,
                 backgroundColor: '#F3F4F6',
                 cursor: 'pointer' as any,
@@ -1188,8 +1195,9 @@ export default function CreatePostModal({
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 8,
-                paddingHorizontal: 20,
-                paddingVertical: 10,
+                justifyContent: 'center',
+                paddingHorizontal: 12,
+                minHeight: 44,
                 borderRadius: 12,
                 backgroundColor: '#0c77b0',
                 opacity: submitting ? 0.7 : 1,
@@ -1201,7 +1209,7 @@ export default function CreatePostModal({
               ) : (
                 <Text style={{ fontSize: 15 }}>🚀</Text>
               )}
-              <Text style={{ fontSize: 14, fontWeight: '800', color: '#FFFFFF' }}>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#FFFFFF', flexShrink: 1, textAlign: 'center' }}>
                 {submitting ? 'Đang đăng bài...' : 'Đăng Bài Đánh Giá'}
               </Text>
             </Pressable>

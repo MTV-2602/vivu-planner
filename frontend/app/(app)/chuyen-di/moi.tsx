@@ -364,7 +364,7 @@ export default function TripWizard() {
   const cartTouchStartY = useRef<number>(0);
   const cartMapIframeRef = useRef<HTMLIFrameElement>(null);
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isLargeScreen = windowWidth >= 900;
   const isMobile = windowWidth < 768;
   const safeTop = isMobile
@@ -2426,7 +2426,7 @@ export default function TripWizard() {
                                       onLoad={syncCartMapSelection}
                                       style={{
                                         width: '100%',
-                                        height: effectiveMode === 'map' ? 620 : 530,
+                                        height: isMobile ? Math.max(260, Math.min(430, windowHeight * 0.58)) : effectiveMode === 'map' ? 620 : 530,
                                         border: 'none',
                                       }}
                                     />
@@ -2603,7 +2603,8 @@ export default function TripWizard() {
             borderTopWidth: 1.5,
             borderTopColor: '#F5D599',
             paddingHorizontal: 16,
-            paddingVertical: 12,
+            paddingTop: 10,
+            paddingBottom: Math.max(insets.bottom, 10),
             shadowColor: '#000',
             shadowOffset: { width: 0, height: -3 },
             shadowOpacity: 0.12,
@@ -2625,6 +2626,8 @@ export default function TripWizard() {
             {/* Info giỏ hàng: Bấm vào hoặc vuốt lên mở Bottom Sheet 3/4 màn hình xem lại & xóa khỏi giỏ */}
             <Pressable
               testID="btn-open-cart-bottom-sheet"
+              accessibilityRole="button"
+              accessibilityLabel="Xem giỏ hàng"
               onPress={() => setIsCartSheetOpen(true)}
               onTouchStart={(e) => {
                 cartTouchStartY.current = e.nativeEvent.pageY;
@@ -2641,6 +2644,7 @@ export default function TripWizard() {
                 gap: 12,
                 flex: 1,
                 minWidth: 0,
+                minHeight: 44,
                 paddingVertical: 4,
                 paddingHorizontal: 4,
                 borderRadius: 12,
@@ -2721,11 +2725,13 @@ export default function TripWizard() {
             ) : (
               <Pressable
                 testID="btn-open-calendar-from-cart"
+                accessibilityRole="button"
                 disabled={cartItems.length === 0}
                 onPress={() => void createTripFromSelectedPlaces()}
                 style={{
                   backgroundColor: cartItems.length === 0 ? '#CBD5E1' : WEB_THEME.primary,
                   paddingVertical: 12,
+                  minHeight: 44,
                   paddingHorizontal: 18,
                   borderRadius: 12,
                   flexDirection: 'row',

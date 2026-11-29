@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, Pressable, Image, RefreshControl, Platform, TextInput, Modal, Linking } from 'react-native';
+import { View, Text, ScrollView, Pressable, Image, RefreshControl, Platform, TextInput, Modal, Linking, useWindowDimensions } from 'react-native';
 import notify from '../../lib/notify';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../hooks/useAuth';
@@ -43,6 +43,7 @@ const formatRelativeTime = (dateString: string) => {
 export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const compactProfile = useWindowDimensions().width < 420;
   const { session, user, profile, signOut, refreshProfile } = useAuth();
   const { paymentStatus, isPending: isPaymentPending, isError: isPaymentError } = usePaymentStatus();
   const [webDisplaySize, setWebDisplaySize] = useState<WebDisplaySize>(100);
@@ -233,7 +234,8 @@ export default function ProfileScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 24, paddingBottom: 100, maxWidth: 800, alignSelf: 'center', width: '100%' }}
+        contentContainerStyle={{ paddingHorizontal: compactProfile ? 12 : 20, paddingTop: compactProfile ? 16 : 24,
+          paddingBottom: Math.max(100, insets.bottom + 80), maxWidth: 800, alignSelf: 'center', width: '100%' }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[WEB_THEME.primary]} />}
       >
         {/* Profile Card */}
@@ -241,7 +243,7 @@ export default function ProfileScreen() {
           style={{
             backgroundColor: WEB_THEME.card,
             borderRadius: 20,
-            padding: 24,
+            padding: compactProfile ? 16 : 24,
             alignItems: 'center',
             borderWidth: 1,
             borderColor: 'rgba(27,36,32,0.08)',
@@ -317,13 +319,13 @@ export default function ProfileScreen() {
           {/* Profile Action Buttons */}
           <View
             style={{
-              flexDirection: 'row',
+              flexDirection: compactProfile ? 'column' : 'row',
               gap: 12,
               marginTop: 18,
               width: '100%',
               maxWidth: 420,
               justifyContent: 'center',
-              alignItems: 'center',
+              alignItems: compactProfile ? 'stretch' : 'center',
             }}
           >
             {/* Nút Chỉnh sửa hồ sơ */}
@@ -331,7 +333,7 @@ export default function ProfileScreen() {
               testID="btn-open-edit-profile"
               onPress={() => setShowEditProfileModal(true)}
               style={({ pressed }) => [{
-                flex: 1,
+                flex: compactProfile ? undefined : 1,
                 opacity: pressed ? 0.85 : 1,
                 cursor: 'pointer' as any,
               }]}
@@ -343,6 +345,7 @@ export default function ProfileScreen() {
                   justifyContent: 'center',
                   gap: 6,
                   backgroundColor: WEB_THEME.primary,
+                  minHeight: 44,
                   paddingVertical: 10,
                   paddingHorizontal: 14,
                   borderRadius: 12,
@@ -360,7 +363,7 @@ export default function ProfileScreen() {
               testID="btn-open-change-password"
               onPress={() => setShowChangePasswordModal(true)}
               style={({ pressed }) => [{
-                flex: 1,
+                flex: compactProfile ? undefined : 1,
                 opacity: pressed ? 0.85 : 1,
                 cursor: 'pointer' as any,
               }]}
@@ -374,6 +377,7 @@ export default function ProfileScreen() {
                   backgroundColor: WEB_THEME.card,
                   borderWidth: 1.5,
                   borderColor: '#CBD5E1',
+                  minHeight: 44,
                   paddingVertical: 10,
                   paddingHorizontal: 14,
                   borderRadius: 12,
@@ -429,10 +433,10 @@ export default function ProfileScreen() {
             gap: 14,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%' }}>
               <Heart size={18} color={WEB_THEME.accent} />
-              <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
+              <Text style={{ flexShrink: 1, fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                 Sở Thích Du Lịch ({userPrefs.length})
               </Text>
             </View>
@@ -443,6 +447,8 @@ export default function ProfileScreen() {
               style={({ pressed }) => [{
                 paddingHorizontal: 14,
                 paddingVertical: 7,
+                minHeight: 44,
+                justifyContent: 'center',
                 borderRadius: 100,
                 backgroundColor: WEB_THEME.primary,
                 opacity: pressed || savingPrefs ? 0.8 : 1,
@@ -625,10 +631,10 @@ export default function ProfileScreen() {
         {/* TAB 1: Danh Sách Chuyến Đi */}
         {activeTab === 'trips' && (
           <View style={{ marginBottom: 16 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%' }}>
                 <MapPin size={18} color={WEB_THEME.primary} />
-                <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
+                <Text style={{ flexShrink: 1, fontFamily: 'BeVietnamPro_700Bold', fontSize: 16, color: '#1B2420' }}>
                   Danh Sách Chuyến Đi ({trips.length})
                 </Text>
               </View>
@@ -637,7 +643,7 @@ export default function ProfileScreen() {
                 onPress={() => router.push('/chuyen-di/moi' as any)}
                 style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 100, backgroundColor: WEB_THEME.primary }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44, borderRadius: 100, backgroundColor: WEB_THEME.primary }}>
                   <Sparkles size={13} color="#FFFFFF" />
                   <Text style={{ fontFamily: 'BeVietnamPro_700Bold', fontSize: 12, color: '#FFFFFF' }}>Tạo Mới</Text>
                 </View>

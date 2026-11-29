@@ -208,7 +208,7 @@ export default function ShareTripModal({
               <Users size={20} color="#0f4c5c" />
               <Text style={styles.headerTitle}>Chia sẻ lịch trình</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Đóng chia sẻ lịch trình">
               <X size={18} color="#6B7280" />
             </TouchableOpacity>
           </View>
@@ -231,9 +231,9 @@ export default function ShareTripModal({
                   {/* Khung Mã tham gia */}
                   {inviteToken ? (
                     <View style={styles.codeBox}>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 156, minWidth: 0 }}>
                         <Text style={styles.codeLabel}>MÃ THAM GIA</Text>
-                        <Text style={styles.codeText} selectable numberOfLines={1}>
+                        <Text style={styles.codeText} selectable>
                           {inviteToken.toUpperCase()}
                         </Text>
                       </View>
@@ -431,31 +431,31 @@ const styles = StyleSheet.create({
     padding: 24,
     position: 'relative' as const,
   },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#111827' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 },
+  headerLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#111827', flexShrink: 1 },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#F3F4F6',
     alignItems: 'center',
     justifyContent: 'center',
   },
   tripTitle: { fontSize: 13, color: '#6B7280', marginBottom: 18 },
   section: { marginBottom: 20 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 },
+  sectionHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 12 },
   sectionTitle: { fontSize: 14, fontWeight: '700', color: '#374151' },
   expireNote: { fontSize: 11, color: '#9CA3AF' },
   linkBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8F9FA', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 12, gap: 8 },
   linkLabel: { fontSize: 11, fontWeight: '600', color: '#6B7280', marginBottom: 2 },
   linkText: { fontSize: 12, color: '#374151' },
-  copyBtn: { backgroundColor: '#0f4c5c', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8 },
+  copyBtn: { backgroundColor: '#0f4c5c', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8 },
   copyBtnText: { color: '#fff', fontSize: 12, fontWeight: '600' },
-  codeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F0F9FF', borderWidth: 1.5, borderColor: '#0284C7', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, marginBottom: 12, gap: 10 },
+  codeBox: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', backgroundColor: '#F0F9FF', borderWidth: 1.5, borderColor: '#0284C7', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, marginBottom: 12, gap: 10 },
   codeLabel: { fontSize: 11, fontWeight: '800', color: '#0369A1', marginBottom: 2, letterSpacing: 0.5 },
-  codeText: { fontSize: 22, fontWeight: '800', color: '#0f4c5c', letterSpacing: 1.5 },
-  copyCodeBtn: { backgroundColor: '#0c77b0', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10 },
+  codeText: { fontSize: 18, fontWeight: '800', color: '#0f4c5c', letterSpacing: 1 },
+  copyCodeBtn: { backgroundColor: '#0c77b0', minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10 },
   copyCodeBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
   createBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#0c77b0', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 16 },
   createBtnDisabled: { backgroundColor: '#BAE6FD' },

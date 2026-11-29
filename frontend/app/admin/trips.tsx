@@ -286,7 +286,7 @@ export default function AdminTripsPage() {
         {/* Search & Filter Header */}
         <View className="p-4 border-b border-brand-line/20 gap-3">
           <View className="flex-row items-center justify-between gap-3 flex-wrap">
-            <View className="flex-1 min-w-[280px]">
+            <View className="w-full min-w-0">
               <SearchInput
                 value={searchTerm}
                 onChangeText={(text) => {

@@ -4,6 +4,7 @@ import {
   Text,
   Modal,
   Pressable,
+  ScrollView,
   TextInput,
   ActivityIndicator,
   Platform,
@@ -146,6 +147,7 @@ export default function ChangePasswordModal({
             borderRadius: 24,
             width: '100%',
             maxWidth: 480,
+            maxHeight: '100%',
             overflow: 'hidden',
             boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' as any,
           }}
@@ -156,13 +158,14 @@ export default function ChangePasswordModal({
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              paddingHorizontal: 22,
-              paddingVertical: 18,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              gap: 8,
               borderBottomWidth: 1,
               borderBottomColor: '#F1F5F9',
             }}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View
                 style={{
                   width: 38,
@@ -175,7 +178,7 @@ export default function ChangePasswordModal({
               >
                 <KeyRound size={20} color="#0f4c5c" />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontFamily: 'Lora_700Bold', fontSize: 17, color: '#1B2420' }}>
                   Đổi Mật Khẩu Tài Khoản
                 </Text>
@@ -188,10 +191,12 @@ export default function ChangePasswordModal({
             <Pressable
               testID="btn-close-change-password"
               onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Đóng đổi mật khẩu"
               style={{
-                width: 32,
-                height: 32,
-                borderRadius: 16,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 backgroundColor: '#F1F5F9',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -203,7 +208,7 @@ export default function ChangePasswordModal({
           </View>
 
           {/* Body Content */}
-          <View style={{ paddingHorizontal: 22, paddingVertical: 20, gap: 16 }}>
+          <ScrollView style={{ flexGrow: 0, minHeight: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
             {/* Error Message */}
             {!!errorMsg && (
               <View
@@ -524,7 +529,7 @@ export default function ChangePasswordModal({
                 </Pressable>
               </View>
             )}
-          </View>
+          </ScrollView>
         </View>
       </View>
       </KeyboardAvoidingView>
