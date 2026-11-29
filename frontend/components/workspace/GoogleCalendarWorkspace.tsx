@@ -901,7 +901,7 @@ export default function GoogleCalendarWorkspace({
   const [moveTime, setMoveTime] = useState('');
   const [moveEndTime, setMoveEndTime] = useState<string | null>(null);
   const [moveTimeError, setMoveTimeError] = useState('');
-  const [addActivitySlot, setAddActivitySlot] = useState<CalendarSlot | null>(null);
+  const [addActivitySlot, setAddActivitySlot] = useState<(CalendarSlot & { showCart?: boolean }) | null>(null);
   const timelineScroll = useRef<ScrollView>(null);
   const [mobileAgenda, setMobileAgenda] = useState(false);
   const timelineOffset = useRef(0);
@@ -1675,6 +1675,29 @@ export default function GoogleCalendarWorkspace({
     const title = 'title' in item ? item.title : item.name;
     const itemId = (item as CalendarEventItem & { item_id?: string }).item_id;
     return locks?.[item.id] || (itemId ? locks?.[itemId] : undefined) || locks?.[title];
+  };
+
+  const addFromCart = (placeId: string, { day, minute }: CalendarSlot) => {
+    const place = standbyListRef.current.find((item) => item.id === placeId);
+    if (!place || getLockUser(place)) return;
+
+    const dayEvents = eventsRef.current.filter((event) => event.dayNumber === day);
+    if (dayEvents.some((event) => eventStart(event) <= minute && minute < eventStart(event) + event.durationMinutes)) {
+      setAddActivitySlot(null);
+      showToast('Khung giờ vừa có hoạt động. Hãy chọn một ô lịch trống khác.');
+      return;
+    }
+
+    const nextStart = dayEvents.reduce((next, event) => {
+      const start = eventStart(event);
+      return start > minute ? Math.min(next, start) : next;
+    }, MINUTES_PER_DAY);
+    const suggestedDuration = Math.min(place.suggestedDuration || 90, nextStart - minute);
+    const added = addPlaceToCalendar({ ...place, suggestedDuration }, minute, true, day);
+    if (added) {
+      setAddActivitySlot(null);
+      showToast(`✓ Đã xếp "${added.title}" lúc ${formatCalendarTime(minute)} · Ngày ${day}!`);
+    }
   };
 
   const moveEventToMinute = (eventId: string, start: number, day: number, newDuration?: number) => {
@@ -4923,21 +4946,50 @@ export default function GoogleCalendarWorkspace({
       {addActivitySlot && (
         <Modal transparent animationType="fade" onRequestClose={() => setAddActivitySlot(null)}>
           <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
-            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 12, width: '100%', maxWidth: 420 }}>
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 12, width: '100%', maxWidth: 420, maxHeight: '90%' }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={{ fontSize: 16, fontWeight: '800' }}>Thêm hoạt động</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setAddActivitySlot(null)}><X size={20} /></Pressable>
+                <Text style={{ fontSize: 16, fontWeight: '800' }}>{addActivitySlot.showCart ? 'Chọn địa điểm từ giỏ' : 'Thêm hoạt động'}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Đóng" hitSlop={10} onPress={() => setAddActivitySlot(null)}><X size={20} /></Pressable>
               </View>
               <Text style={{ fontSize: 13, color: '#5F6368' }}>Ngày {addActivitySlot.day} · {formatCalendarTime(addActivitySlot.minute)}</Text>
-              {[
-                { label: 'Thêm địa điểm từ link Google Maps', action: onOpenManualAdd },
-                { label: 'Thêm địa điểm từ ViVu Map', action: onBackToCollecting },
-              ].filter((option) => option.action).map(({ label, action }) => (
-                <Pressable key={label} accessibilityRole="button" onPress={() => { setAddActivitySlot(null); action?.(addActivitySlot); }}
-                  style={{ padding: 12, borderRadius: 8, backgroundColor: '#E8F0F2' }}>
-                  <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>{label}</Text>
-                </Pressable>
-              ))}
+              {addActivitySlot.showCart ? (
+                <>
+                  <ScrollView style={{ flexGrow: 0, minHeight: 0 }} contentContainerStyle={{ gap: 8 }}>
+                    {standbyList.length === 0 && <Text style={{ color: '#5F6368' }}>Giỏ chờ chưa có địa điểm.</Text>}
+                    {standbyList.map((item) => {
+                      const locked = Boolean(getLockUser(item));
+                      return (
+                        <Pressable key={item.id} accessibilityRole="button" disabled={locked} onPress={() => addFromCart(item.id, addActivitySlot)}
+                          style={{ minHeight: 44, justifyContent: 'center', padding: 12, gap: 4, borderRadius: 8, backgroundColor: '#E8F0F2', opacity: locked ? 0.6 : 1 }}>
+                          <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>{item.name}</Text>
+                          {!!item.address && <Text style={{ fontSize: 12, color: '#5F6368' }}>{item.address}</Text>}
+                          {locked && <Text style={{ fontSize: 12, color: '#5F6368' }}>Thành viên khác đang thao tác</Text>}
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  <Pressable accessibilityRole="button" onPress={() => setAddActivitySlot({ ...addActivitySlot, showCart: false })}
+                    style={{ minHeight: 44, justifyContent: 'center' }}>
+                    <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>Quay lại</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  {[
+                    { label: 'Thêm địa điểm từ link Google Maps', action: onOpenManualAdd },
+                    { label: 'Thêm địa điểm từ ViVu Map', action: onBackToCollecting },
+                  ].filter((option) => option.action).map(({ label, action }) => (
+                    <Pressable key={label} accessibilityRole="button" onPress={() => { setAddActivitySlot(null); action?.(addActivitySlot); }}
+                      style={{ padding: 12, borderRadius: 8, backgroundColor: '#E8F0F2' }}>
+                      <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>{label}</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable accessibilityRole="button" onPress={() => setAddActivitySlot({ ...addActivitySlot, showCart: true })}
+                    style={{ padding: 12, borderRadius: 8, backgroundColor: '#E8F0F2' }}>
+                    <Text style={{ color: BRAND_COLORS.primary, fontWeight: '700' }}>Thêm từ giỏ</Text>
+                  </Pressable>
+                </>
+              )}
             </View>
           </View>
         </Modal>
