@@ -25,6 +25,7 @@ export interface AreaChartProps {
   secondarySeriesName?: string;
   showSecondary?: boolean;
   sharedScale?: boolean;
+  integerTicks?: boolean;
   formatValue?: (val: number) => string;
   formatSecondaryValue?: (val: number) => string;
   color?: string;
@@ -39,6 +40,7 @@ export default function AreaChart({
   secondarySeriesName,
   showSecondary = false,
   sharedScale = false,
+  integerTicks = false,
   formatValue = formatCompactVND,
   formatSecondaryValue = formatCompactNumber,
   color = BRAND_COLORS.primary,
@@ -80,10 +82,15 @@ export default function AreaChart({
       };
     }
 
-    let maxVal = Math.max(...data.map((d) => d.value), 10);
+    const minimum = integerTicks ? 3 : 10;
+    let maxVal = Math.max(...data.map((d) => d.value), minimum);
     let maxSec = showSecondary
-      ? Math.max(...data.map((d) => d.secondaryValue || 0), 10)
+      ? Math.max(...data.map((d) => d.secondaryValue || 0), minimum)
       : 0;
+    if (integerTicks) {
+      maxVal = Math.ceil(maxVal / 3) * 3;
+      maxSec = Math.ceil(maxSec / 3) * 3;
+    }
     if (showSecondary && sharedScale) maxVal = maxSec = Math.max(maxVal, maxSec);
 
     const count = data.length;
@@ -106,14 +113,15 @@ export default function AreaChart({
         })
       : [];
 
-    const yGrid = [1, 0.66, 0.33, 0].map((ratio) => ({
+    const ratios = integerTicks ? [1, 2 / 3, 1 / 3, 0] : [1, 0.66, 0.33, 0];
+    const yGrid = ratios.map((ratio) => ({
       ratio,
-      value: maxVal * ratio,
+      value: integerTicks ? Math.round(maxVal * ratio) : maxVal * ratio,
       y: padTop + chartHeight * (1 - ratio),
     }));
 
     // Sparse x-ticks (show max 5-6 dates)
-    const tickCount = Math.min(count, 6);
+    const tickCount = Math.min(count, integerTicks ? Math.max(2, Math.min(6, Math.floor(chartWidth / 52))) : 6);
     const stepIndex = Math.max(1, Math.floor(count / (tickCount - 1 || 1)));
     const ticks: { index: number; date: string; x: number }[] = [];
 
@@ -141,7 +149,7 @@ export default function AreaChart({
       yGridTicks: yGrid,
       xTicks: ticks,
     };
-  }, [data, chartWidth, chartHeight, showSecondary, sharedScale, padLeft, padTop]);
+  }, [data, chartWidth, chartHeight, showSecondary, sharedScale, integerTicks, padLeft, padTop]);
 
   // Construct smooth bezier curve path
   const makeSmoothPath = (pts: { x: number; y: number }[]) => {
@@ -179,9 +187,10 @@ export default function AreaChart({
   const handleMouseMove = (e: any) => {
     if (!data.length) return;
     const rect = e.currentTarget?.getBoundingClientRect?.();
-    if (!rect) return;
-    const clientX = e.clientX;
-    const relX = clientX - rect.left - padLeft;
+    if (!rect?.width) return;
+    const clientX = e.touches?.[0]?.clientX ?? e.clientX;
+    if (!Number.isFinite(clientX)) return;
+    const relX = (clientX - rect.left) * containerWidth / rect.width - padLeft;
     const ratio = Math.max(0, Math.min(1, relX / chartWidth));
     const idx = Math.min(data.length - 1, Math.max(0, Math.round(ratio * (data.length - 1))));
     setHoverIndex(idx);
@@ -200,6 +209,7 @@ export default function AreaChart({
         ? {
             onMouseMove: handleMouseMove,
             onMouseLeave: () => setHoverIndex(null),
+            onTouchStart: handleMouseMove,
           }
         : {}) as any)}
     >

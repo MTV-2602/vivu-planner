@@ -25,6 +25,8 @@ import ConfirmModal from '../../../components/ConfirmModal';
 import ProfileModal from '../../../components/ProfileModal';
 import JoinTripByCodeModal from '../../../components/JoinTripByCodeModal';
 import AnnualFamilyModal from '../../../components/AnnualFamilyModal';
+import PageAds from '../../../components/common/PageAds';
+import NotificationBell from '../../../components/NotificationBell';
 import { usePaymentStatus } from '../../../hooks/usePaymentStatus';
 import { formatHeaderChip } from '../../../lib/plans';
 import notify from '../../../lib/notify';
@@ -110,8 +112,9 @@ export default function Dashboard() {
   const compactHeader = width < 1024;
   const singleColumn = width < 480;
   const dashboardScroll = useRef<ScrollView>(null);
+  const contentY = useRef(0);
   const cityMenuY = useRef(0);
-  const showCityMenu = () => dashboardScroll.current?.scrollTo({ y: cityMenuY.current, animated: true });
+  const showCityMenu = () => dashboardScroll.current?.scrollTo({ y: contentY.current + cityMenuY.current, animated: true });
   // Navbar quá hẹp (<380px): ẩn text, chỉ giữ icon để tránh tràn
   const isNarrow = width < 380;
   // Tham số ?paid=1 từ success.tsx (đã verify ở server, không cần gọi lại)
@@ -419,6 +422,7 @@ export default function Dashboard() {
                 </Pressable>
               )}
 
+              <NotificationBell light />
               {/* Nút Profile / Avatar */}
               <Pressable
                 accessibilityRole="button"
@@ -512,6 +516,7 @@ export default function Dashboard() {
 
             <View className="flex-row items-center gap-2" style={{ flexShrink: 1, minWidth: 0 }}>
               <SystemClock variant="light" />
+              <NotificationBell light />
               {(() => {
                 const chip = formatHeaderChip(paymentStatus);
                 const isProUser = !!paymentStatus?.isPremium || (paymentStatus?.pro_credits || 0) > 0 || (paymentStatus?.monthly_credits || 0) > 0;
@@ -595,8 +600,13 @@ export default function Dashboard() {
       ) : null}
 
       {/* Main content */}
-      <View style={{ paddingHorizontal: isMobile ? 12 : 24, paddingVertical: isMobile ? 20 : 36, gap: isMobile ? 20 : 32 }}>
-        {/* Page header */}
+      <PageAds
+        page="trips"
+        userId={user?.id}
+        gap={isMobile ? 20 : 32}
+        style={{ paddingHorizontal: isMobile ? 12 : 24, paddingVertical: isMobile ? 20 : 36 }}
+        onLayout={event => { contentY.current = event.nativeEvent.layout.y + (isMobile ? 20 : 36); }}
+        header={
         <View className="flex-row justify-between items-start flex-wrap gap-4">
           <View className="gap-1">
             <Text
@@ -649,6 +659,8 @@ export default function Dashboard() {
             </Pressable>
           </View>
         </View>
+        }
+      >
 
         {/* Offline cache indicator */}
         {fromCache && !isLoading && (
@@ -899,7 +911,7 @@ export default function Dashboard() {
             })}
           </View>
         </View>
-      </View>
+      </PageAds>
     </ScrollView>
     <AnnualFamilyModal visible={showFamily} inviteCode={family_code} userId={user?.id} onClose={() => setShowFamily(false)} onBuy={(planId) => { setShowFamily(false); setPreferredPlanId(planId ?? 'annual_family'); setShowPremiumModal(true); }} />
     <PremiumModal

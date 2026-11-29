@@ -830,7 +830,7 @@ export default function AuthScreen({ mode }: Props) {
             </Text>
             <Text style={{ fontFamily: F.regular, fontSize: 14, lineHeight: 22, color: BRAND_COLORS.textSoft }}>
               {isSignUp
-                ? 'Bắt đầu lên kế hoạch du lịch thông minh của bạn ngay hôm nay.'
+                ? 'Liên kết Google có cùng email sau khi đăng ký để nhận 1 lượt ViVu Pro dùng thử.'
                 : 'Đăng nhập để tiếp tục với hành trình của bạn.'}
             </Text>
           </View>
