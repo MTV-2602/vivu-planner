@@ -54,6 +54,7 @@ import CreatePostModal from '../../../components/CreatePostModal';
 import ConfirmModal from '../../../components/ConfirmModal';
 import ReportModal from '../../../components/ReportModal';
 import PhotoTheaterModal from '../../../components/PhotoTheaterModal';
+import PageAds from '../../../components/common/PageAds';
 import ReactionsListModal from '../../../components/ReactionsListModal';
 import {
   BRAND_COLORS,
@@ -799,16 +800,8 @@ export default function CommunityFeedScreen() {
       </View>
 
       {/* ── Main Body ────────────────────────────────────────────────────── */}
-      <ScrollView
-        contentContainerStyle={{
-          paddingHorizontal: isMobile ? 12 : 20,
-          paddingVertical: isMobile ? 16 : 24,
-          maxWidth: 960,
-          alignSelf: 'center',
-          width: '100%',
-          gap: 20,
-        }}
-      >
+      <ScrollView>
+        <PageAds page="feed" userId={user?.id} gap={20} style={{ paddingHorizontal: isMobile ? 12 : 20, paddingVertical: isMobile ? 16 : 24 }}>
         {/* ── Hero Banner & Nút Đăng Bài ────────────────────────────────────── */}
         <View
           style={{
@@ -2319,6 +2312,7 @@ export default function CommunityFeedScreen() {
             })
           )}
         </View>
+        </PageAds>
       </ScrollView>
 
       {/* ── Modal Đăng Bài ──────────────────────────────────────────────── */}

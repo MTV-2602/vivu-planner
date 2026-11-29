@@ -148,6 +148,7 @@ export const APP_ROUTES = {
   ADMIN_PARTNERS: '/admin/partners',
   ADMIN_PACKAGES: '/admin/packages',
   ADMIN_POSTS: '/admin/posts',
+  ADMIN_ADS: '/admin/ads',
 };
 
 // ─── TÊN MIỀN PRODUCTION (SITE URL) ──────────────────────────────────────────

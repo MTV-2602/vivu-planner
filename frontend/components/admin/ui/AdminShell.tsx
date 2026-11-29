@@ -16,6 +16,7 @@ import {
   Users,
   Compass,
   FileText,
+  Megaphone,
   Key,
   Handshake,
   LogOut,
@@ -44,6 +45,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { key: 'users', label: 'Người dùng', path: APP_ROUTES.ADMIN_USERS, icon: Users },
   { key: 'trips', label: 'Chuyến đi', path: APP_ROUTES.ADMIN_TRIPS, icon: Compass },
   { key: 'posts', label: 'Bài đăng', path: APP_ROUTES.ADMIN_POSTS, icon: FileText },
+  { key: 'ads', label: 'Quảng cáo', path: APP_ROUTES.ADMIN_ADS, icon: Megaphone },
   { key: 'keys', label: 'AI & API Keys', path: APP_ROUTES.ADMIN_KEYS, icon: Key },
   { key: 'partners', label: 'Địa điểm bản địa', path: APP_ROUTES.ADMIN_PARTNERS, icon: Handshake },
 ];

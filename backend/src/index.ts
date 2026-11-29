@@ -16,6 +16,7 @@ import partnersRoutes from "./modules/partners/partners.router";
 import weatherRoutes from "./modules/weather/weather.router";
 import placesRoutes  from "./modules/places/places.router";
 import postsRoutes   from "./modules/posts/posts.router";
+import { adminAds, publicAds } from "./modules/ads/ads.router";
 
 process.env.TZ = "Asia/Ho_Chi_Minh";
 
@@ -108,6 +109,8 @@ app.get(["/turnstile-widget", "/api/turnstile-widget"], (req, res) => {
 </html>`);
 });
 
+app.use("/api/ads", publicAds);
+
 // Auth middleware (global - set req.user neu co token, khong block)
 app.use(authMiddleware);
 
@@ -119,6 +122,7 @@ app.use("/api/weather",  weatherRoutes);
 app.use(["/api/partners", "/api/admin/partners"], partnersRoutes);
 app.use("/api/places",   placesRoutes);
 app.use("/api/posts",    postsRoutes);
+app.use("/api/admin/ads", adminAds);
 app.use("/api/admin",    adminRoutes);
 
 // 404 cho API routes
