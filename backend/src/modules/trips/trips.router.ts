@@ -3608,6 +3608,31 @@ router.put('/days/:dayId/reorder-items', requireAuth, async (req: any, res: Resp
   }
 });
 
+router.put('/:id/calendar-days/:dayNumber', requireAuth, async (req: any, res: Response) => {
+  const { id, dayNumber } = req.params;
+  const day = Number(dayNumber);
+  if (!Number.isSafeInteger(day) || day < 1 || day > 2147483647) {
+    return res.status(400).json({ error: 'Số ngày không hợp lệ.' });
+  }
+
+  try {
+    const user = req.user!;
+    const isAdmin = Boolean(req.isAdmin || user.role === UserRole.ADMIN);
+    const { data: saved, error } = await supabaseAdmin.rpc('append_trip_calendar_day', {
+      p_trip_id: id, p_actor_id: user.id, p_is_admin: isAdmin, p_day: day,
+    });
+    if (error?.message === 'CALENDAR_FORBIDDEN') return res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa lịch trình.' });
+    if (error) throw error;
+    if (!saved) return res.status(409).json({ error: 'Lịch trình vừa thay đổi. Hãy tải lại và thử lại.' });
+
+    await broadcastRealtime('trip:' + id, 'calendar_saved', { trip_id: id });
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.error('[Calendar Day] Save failed:', err.message);
+    return res.status(500).json({ error: 'Chưa thêm được ngày vào chuyến đi.' });
+  }
+});
+
 router.patch('/:id/calendar-item', requireAuth, async (req: any, res: Response) => {
   const tripId = req.params.id;
   const delta = asObject(req.body);
@@ -3637,19 +3662,22 @@ router.patch('/:id/calendar-item', requireAuth, async (req: any, res: Response) 
     const isAdmin = Boolean(req.isAdmin || user.role === UserRole.ADMIN);
     const access = await verifyTripAccess(tripId, user.id, isAdmin);
     if (!access.trip) return res.status(404).json({ error: 'Không tìm thấy chuyến đi.' });
-    if (!access.hasAccess || !['owner', 'admin', 'editor'].includes(access.role ?? '') || (!isAdmin && !isTripProEntitled(access.trip))) {
+    if (!access.hasAccess || !['owner', 'admin', 'editor'].includes(access.role ?? '') || (delta.type !== 'delete_event' && !isAdmin && !isTripProEntitled(access.trip))) {
       return res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa lịch trình.' });
     }
 
     const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
     const hash = crypto.createHash('sha256').update(tripId + ':' + id).digest('hex');
     const itemId = uuid.test(id) ? id : [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
-    const { data: saved, error } = await supabaseAdmin.rpc('apply_trip_calendar_item', {
-      p_trip_id: tripId, p_actor_id: user.id, p_is_admin: isAdmin, p_item_id: itemId, p_action: delta.type,
-      p_day: isScheduled ? dayNumber : null, p_start: isScheduled ? start : null,
-      p_end: isScheduled ? start + durationMinutes : null,
-      p_event: isAssignment ? event : null, p_standby: ['return_standby', 'add_standby'].includes(delta.type) ? standby : null,
-    });
+    const itemArgs = { p_trip_id: tripId, p_actor_id: user.id, p_is_admin: isAdmin, p_item_id: itemId };
+    const { data: saved, error } = delta.type === 'delete_event'
+      ? await supabaseAdmin.rpc('delete_trip_calendar_activity', itemArgs)
+      : await supabaseAdmin.rpc('apply_trip_calendar_item', {
+        ...itemArgs, p_action: delta.type,
+        p_day: isScheduled ? dayNumber : null, p_start: isScheduled ? start : null,
+        p_end: isScheduled ? start + durationMinutes : null,
+        p_event: isAssignment ? event : null, p_standby: ['return_standby', 'add_standby'].includes(delta.type) ? standby : null,
+      });
     if (error?.message === 'CALENDAR_FORBIDDEN') return res.status(403).json({ error: 'Bạn không còn quyền chỉnh sửa lịch trình.' });
     if (error) throw error;
     if (!saved) return res.status(409).json({ error: 'Ngày hoặc hoạt động vừa thay đổi. Hãy kiểm tra lịch và thử lại.' });
@@ -4208,7 +4236,6 @@ export async function broadcastExpenseChange(
   action: 'add' | 'edit' | 'delete' | 'clear',
   log?: ExpenseLogItem | null,
   logId?: string,
-  budgetBreakdown?: any
 ) {
   const topic = `trip:${tripId}`;
   await Promise.all([
@@ -4220,12 +4247,75 @@ export async function broadcastExpenseChange(
     broadcastRealtime(topic, 'trip_updated', {
       tripId,
       action: `expense_${action}`,
-      budget_breakdown: budgetBreakdown,
       log: log || null,
       logId: logId || '',
       timestamp: Date.now(),
     }),
   ]);
+}
+
+const plannedBudgetFields = ['total', 'dining', 'cafe', 'hotel', 'attraction', 'other'];
+
+export function mergeDailyPlannedBudget(raw: unknown, day: number, input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const amounts = asObject(input);
+  if (Object.entries(amounts).some(([key, value]) =>
+    !plannedBudgetFields.includes(key) || !Number.isSafeInteger(value) || value < 0,
+  )) return null;
+
+  const base = asObject(raw);
+  const plannedByDay = { ...asObject(base.planned_by_day) };
+  if (Object.keys(amounts).length) plannedByDay[day] = amounts;
+  else delete plannedByDay[day];
+  return { ...base, planned_by_day: plannedByDay };
+}
+
+router.put('/:id/planned-budget/:dayNumber', requireAuth, async (req: any, res: Response) => {
+  const { id, dayNumber } = req.params;
+  const day = Number(dayNumber);
+  const amounts = req.body;
+  if (!Number.isSafeInteger(day) || day < 1 || day > 2147483647 || !mergeDailyPlannedBudget(null, day, amounts)) {
+    return res.status(400).json({ error: 'Ngân sách dự định phải là số tiền VND nguyên, từ 0 trở lên.' });
+  }
+
+  try {
+    const user = req.user!;
+    const isAdmin = Boolean(req.isAdmin || user.role === UserRole.ADMIN);
+    const access = await verifyTripAccess(id, user.id, isAdmin);
+    if (!access.trip) return res.status(404).json({ error: 'Không tìm thấy chuyến đi.' });
+    if (!access.isOwner && !isAdmin) return res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa ngân sách.' });
+
+    const { data: tripDay, error } = await supabaseAdmin.from('itinerary_days').select('id')
+      .eq('trip_id', id).eq('day_number', day).maybeSingle();
+    if (error) throw error;
+    if (!tripDay) return res.status(404).json({ error: 'Ngày này chưa có trong lịch trình.' });
+
+    const saved = await updateTripOptimistic(id, 'budget_breakdown', (trip) => ({
+      patch: { budget_breakdown: mergeDailyPlannedBudget(trip.budget_breakdown, day, amounts) },
+    }), { initialTrip: access.trip });
+    if (!saved.ok) return res.status(409).json({ error: 'Ngân sách vừa thay đổi. Hãy thử lưu lại.' });
+
+    await broadcastRealtime('trip:' + id, 'trip_updated', { tripId: id, action: 'planned_budget_updated' });
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.error('[Planned Budget] Save failed:', err.message);
+    return res.status(500).json({ error: 'Chưa lưu được ngân sách dự định.' });
+  }
+});
+
+function readExpenseLogs(breakdown: any): ExpenseLogItem[] {
+  return Array.isArray(breakdown?.expense_logs) ? breakdown.expense_logs : [];
+}
+
+function updateTripExpenseLogs(
+  id: string,
+  initialTrip: any,
+  updateLogs: (logs: ExpenseLogItem[]) => ExpenseLogItem[],
+) {
+  return updateTripOptimistic(id, 'budget_breakdown', (trip) => {
+    const result = sanitizeBudgetBreakdown(trip.budget_breakdown, updateLogs(readExpenseLogs(trip.budget_breakdown)));
+    return { patch: { budget_breakdown: result }, result };
+  }, { initialTrip });
 }
 
 // GET /api/trips/:id/expenses — lấy danh sách expense log của trip từ budget_breakdown
@@ -4239,10 +4329,7 @@ router.get('/:id/expenses', requireAuth, async (req: any, res: Response) => {
     if (!access.trip) return res.status(404).json({ error: 'Trip not found' });
     if (!access.hasAccess) return res.status(403).json({ error: 'Bạn không có quyền truy cập chuyến đi này' });
 
-    const rawLogs = access.trip.budget_breakdown?.expense_logs;
-    const expenseLogs: ExpenseLogItem[] = Array.isArray(rawLogs) ? rawLogs : [];
-
-    return res.json(expenseLogs);
+    return res.json(readExpenseLogs(access.trip.budget_breakdown));
   } catch (e: any) {
     return res.status(500).json({ error: e.message });
   }
@@ -4276,22 +4363,12 @@ router.post('/:id/expenses', requireAuth, async (req: any, res: Response) => {
       created_at: new Date().toISOString()
     };
 
-    const currentLogs: ExpenseLogItem[] = Array.isArray(access.trip.budget_breakdown?.expense_logs)
-      ? access.trip.budget_breakdown.expense_logs
-      : [];
-
-    const updatedLogs = [newLog, ...currentLogs];
-    const newBreakdown = sanitizeBudgetBreakdown(access.trip.budget_breakdown, updatedLogs);
-
-    const { error: updateErr } = await supabaseAdmin
-      .from('trips')
-      .update({
-        budget_breakdown: newBreakdown,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id);
-
-    if (updateErr) throw updateErr;
+    const saved = await updateTripExpenseLogs(id, access.trip, (logs) =>
+      logs.some(log => log.id === newLog.id) ? logs : [newLog, ...logs],
+    );
+    if (!saved.ok) return res.status(409).json({ error: 'Chi tiêu vừa thay đổi. Hãy thử lại.' });
+    const existing = readExpenseLogs(saved.trip.budget_breakdown).find(log => log.id === newLog.id);
+    if (existing) return res.status(200).json(existing);
 
     await logActivity(id, user.id, 'add_item', newLog.place_name, newLog.id, {
       amount: newLog.amount,
@@ -4299,7 +4376,7 @@ router.post('/:id/expenses', requireAuth, async (req: any, res: Response) => {
       type: 'expense'
     });
 
-    await broadcastExpenseChange(id, 'add', newLog, newLog.id, newBreakdown);
+    await broadcastExpenseChange(id, 'add', newLog, newLog.id);
 
     return res.status(201).json(newLog);
   } catch (e: any) {
@@ -4321,40 +4398,19 @@ router.put('/:id/expenses/:logId', requireAuth, async (req: any, res: Response) 
       return res.status(403).json({ error: 'Chỉ chủ phòng chuyến đi mới có quyền thêm/sửa/xóa chi tiêu' });
     }
 
-    const currentLogs: ExpenseLogItem[] = Array.isArray(access.trip.budget_breakdown?.expense_logs)
-      ? access.trip.budget_breakdown.expense_logs
-      : [];
-
-    const targetLog = currentLogs.find((l) => l.id === logId);
-    if (!targetLog) return res.status(404).json({ error: 'Expense log not found' });
-
-    let updatedLog: ExpenseLogItem = { ...targetLog };
-    const updatedLogs = currentLogs.map((l) => {
-      if (l.id !== logId) return l;
-      updatedLog = {
-        ...l,
-        place_name: place_name !== undefined ? String(place_name) : l.place_name,
-        category: category !== undefined ? normalizeExpenseCategory(category) : l.category,
-        amount: amount !== undefined ? Math.max(0, Number(amount) || 0) : l.amount,
-        note: note !== undefined ? String(note) : (l.note || ''),
-        day_number: day_number !== undefined ? Math.max(1, Number(day_number) || 1) : l.day_number,
-        place_id: place_id !== undefined ? (place_id || null) : (l.place_id || null),
-        updated_at: new Date().toISOString()
-      };
-      return updatedLog;
-    });
-
-    const newBreakdown = sanitizeBudgetBreakdown(access.trip.budget_breakdown, updatedLogs);
-
-    const { error: updateErr } = await supabaseAdmin
-      .from('trips')
-      .update({
-        budget_breakdown: newBreakdown,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id);
-
-    if (updateErr) throw updateErr;
+    const saved = await updateTripExpenseLogs(id, access.trip, (logs) => logs.map((l) => l.id === logId ? {
+      ...l,
+      place_name: place_name !== undefined ? String(place_name) : l.place_name,
+      category: category !== undefined ? normalizeExpenseCategory(category) : l.category,
+      amount: amount !== undefined ? Math.max(0, Number(amount) || 0) : l.amount,
+      note: note !== undefined ? String(note) : (l.note || ''),
+      day_number: day_number !== undefined ? Math.max(1, Number(day_number) || 1) : l.day_number,
+      place_id: place_id !== undefined ? (place_id || null) : (l.place_id || null),
+      updated_at: new Date().toISOString()
+    } : l));
+    if (!saved.ok || !saved.result) return res.status(409).json({ error: 'Chi tiêu vừa thay đổi. Hãy thử lại.' });
+    const updatedLog = readExpenseLogs(saved.result).find(log => log.id === logId);
+    if (!updatedLog) return res.status(404).json({ error: 'Expense log not found' });
 
     await logActivity(id, user.id, 'edit_item', updatedLog.place_name, updatedLog.id, {
       amount: updatedLog.amount,
@@ -4362,7 +4418,7 @@ router.put('/:id/expenses/:logId', requireAuth, async (req: any, res: Response) 
       type: 'expense'
     });
 
-    await broadcastExpenseChange(id, 'edit', updatedLog, logId, newBreakdown);
+    await broadcastExpenseChange(id, 'edit', updatedLog, logId);
 
     return res.json(updatedLog);
   } catch (e: any) {
@@ -4383,18 +4439,8 @@ router.delete('/:id/expenses', requireAuth, async (req: any, res: Response) => {
       return res.status(403).json({ error: 'Chỉ chủ phòng chuyến đi mới có quyền thêm/sửa/xóa chi tiêu' });
     }
 
-    const newBreakdown = sanitizeBudgetBreakdown(access.trip.budget_breakdown, []);
-
-    const { error: updateErr } = await supabaseAdmin
-      .from('trips')
-      .update({
-        budget_breakdown: newBreakdown,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id);
-
-    if (updateErr) throw updateErr;
-
+    const saved = await updateTripExpenseLogs(id, access.trip, () => []);
+    if (!saved.ok) return res.status(409).json({ error: 'Chi tiêu vừa thay đổi. Hãy thử lại.' });
     await broadcastExpenseChange(id, 'clear');
 
     return res.json({ success: true, message: 'Đã xóa toàn bộ nhật ký chi tiêu' });
@@ -4416,25 +4462,10 @@ router.delete('/:id/expenses/:logId', requireAuth, async (req: any, res: Respons
       return res.status(403).json({ error: 'Chỉ chủ phòng chuyến đi mới có quyền thêm/sửa/xóa chi tiêu' });
     }
 
-    const currentLogs: ExpenseLogItem[] = Array.isArray(access.trip.budget_breakdown?.expense_logs)
-      ? access.trip.budget_breakdown.expense_logs
-      : [];
-
-    const targetLog = currentLogs.find((l) => l.id === logId);
-    if (!targetLog) return res.status(404).json({ error: 'Expense log not found' });
-
-    const updatedLogs = currentLogs.filter((l) => l.id !== logId);
-    const newBreakdown = sanitizeBudgetBreakdown(access.trip.budget_breakdown, updatedLogs);
-
-    const { error: updateErr } = await supabaseAdmin
-      .from('trips')
-      .update({
-        budget_breakdown: newBreakdown,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id);
-
-    if (updateErr) throw updateErr;
+    const saved = await updateTripExpenseLogs(id, access.trip, (logs) => logs.filter(log => log.id !== logId));
+    if (!saved.ok) return res.status(409).json({ error: 'Chi tiêu vừa thay đổi. Hãy thử lại.' });
+    const targetLog = readExpenseLogs(saved.trip.budget_breakdown).find(log => log.id === logId);
+    if (!targetLog) return res.json({ success: true });
 
     await logActivity(id, user.id, 'delete_item', targetLog.place_name, targetLog.id, {
       amount: targetLog.amount,
@@ -4442,7 +4473,7 @@ router.delete('/:id/expenses/:logId', requireAuth, async (req: any, res: Respons
       type: 'expense'
     });
 
-    await broadcastExpenseChange(id, 'delete', targetLog, logId, newBreakdown);
+    await broadcastExpenseChange(id, 'delete', targetLog, logId);
 
     return res.json({ success: true, message: 'Expense log deleted' });
   } catch (e: any) {
