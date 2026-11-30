@@ -1,4 +1,5 @@
 import { formatPlaceCost, formatPlacePrice } from '../map/PlacePopup';
+import ConfirmModal from '../ConfirmModal';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { View, Text, Pressable, Platform, ScrollView, TextInput, useWindowDimensions, Linking, KeyboardAvoidingView, Modal } from 'react-native';
 
@@ -30,6 +31,7 @@ import {
   Plus,
   Trash2,
   DollarSign,
+  Ellipsis,
   TrendingUp,
   AlertTriangle,
   Sparkles,
@@ -272,20 +274,27 @@ export type CalendarDeltaAction =
 export type RouteMapViewport = { lat: number; lng: number; zoom: number };
 export type CalendarSlot = { day: number; minute: number };
 
+const BUDGET_CATEGORIES = [
+  ['dining', 'Ăn uống'],
+  ['cafe', 'Cà phê'],
+  ['hotel', 'Lưu trú'],
+  ['attraction', 'Vui chơi'],
+  ['other', 'Di chuyển & khác'],
+] as const;
+
+const PLANNED_BUDGET_FIELDS = [['total', 'Tổng dự định'], ...BUDGET_CATEGORIES] as const;
+
+type PlannedBudgetField = (typeof PLANNED_BUDGET_FIELDS)[number][0];
+type PlannedDayBudget = Partial<Record<PlannedBudgetField, number>>;
+
 export interface GoogleCalendarWorkspaceProps {
   cityName: string;
   totalBudget?: number;
   budgetBreakdown?: {
-    food?: number;
-    dining?: number;
-    hotel?: number;
-    accommodation?: number;
-    transport?: number;
-    entertainment?: number;
-    cafe?: number;
-    other?: number;
+    planned_by_day?: Record<number, PlannedDayBudget>;
     expense_logs?: any[];
   };
+  onTripDataChanged?: () => Promise<unknown>;
   daysCount?: number;
   initialEvents?: CalendarEventItem[];
   standbyPlaces?: StandbyPlaceItem[];
@@ -395,6 +404,7 @@ export default function GoogleCalendarWorkspace({
   cityName = 'Hà Nội',
   totalBudget = 5000000,
   budgetBreakdown,
+  onTripDataChanged,
   daysCount: propDaysCount = 3,
   initialEvents,
   standbyPlaces: propStandbyPlaces,
@@ -441,6 +451,11 @@ export default function GoogleCalendarWorkspace({
   const [wholeTripBudget, setWholeTripBudget] = useState(false);
   const [budgetView, setBudgetView] = useState<(typeof BUDGET_VIEWS)[number]>(BUDGET_VIEWS[0]);
   const [showBudgetViews, setShowBudgetViews] = useState(false);
+  const [plannedBudgetDraft, setPlannedBudgetDraft] = useState<Partial<Record<PlannedBudgetField, string>> | null>(null);
+  const [savingPlannedBudget, setSavingPlannedBudget] = useState(false);
+  const [plannedBudgetError, setPlannedBudgetError] = useState('');
+  const [addingDay, setAddingDay] = useState(false);
+  const [confirmDeleteActivity, setConfirmDeleteActivity] = useState(false);
   const [calendarTextSize, setCalendarTextSize] = useState(1);
   const textOffset = isDetailPage ? CALENDAR_TEXT_SIZES[calendarTextSize].offset : 0;
   const [daysCount, setDaysCount] = useState(propDaysCount);
@@ -739,6 +754,9 @@ export default function GoogleCalendarWorkspace({
 
   // State modal ghi / sửa chi tiêu theo ngày & địa điểm
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
+  const [deleteExpenseError, setDeleteExpenseError] = useState('');
+  const pendingExpenseCreates = useRef(new Map<string, Promise<unknown>>());
   const [expenseForActivity, setExpenseForActivity] = useState(false);
   const expenseScrollViewRef = useRef<ScrollView>(null);
   const [selectedExpenseDay, setSelectedExpenseDay] = useState<number>(1);
@@ -961,33 +979,60 @@ export default function GoogleCalendarWorkspace({
   }, [activeDay, mobileTimeFilter, firstTimelineMinute, mobileAgenda, isDesktop]);
 
   const budgetSummary = useMemo(() => {
-    const scopeEvents = wholeTripBudget ? events : currentDayEvents;
-    const scopeLogs = wholeTripBudget ? expenseLogs : expenseLogs.filter(log => Number(log.dayNumber) === activeDay);
-    const columns = [
-      ['dining', 'Ăn uống', budgetBreakdown?.dining ?? budgetBreakdown?.food],
-      ['cafe', 'Cà phê', budgetBreakdown?.cafe],
-      ['hotel', 'Lưu trú', budgetBreakdown?.accommodation ?? budgetBreakdown?.hotel],
-      ['attraction', 'Vui chơi', budgetBreakdown?.entertainment],
-      ['other', 'Di chuyển & khác', budgetBreakdown?.transport ?? budgetBreakdown?.other],
-    ] as const;
-    const categories = columns.map(([key, label, allocation]) => {
-      const items = scopeEvents.filter(event => autoClassifyCategory(event.category, event.title).key === key);
+    const plannedByDay = budgetBreakdown?.planned_by_day;
+    const dayPlans = wholeTripBudget ? Object.values(plannedByDay ?? {}) : [plannedByDay?.[activeDay]];
+    const scopeLogs = wholeTripBudget ? expenseLogs : expenseLogs.filter(log => log.dayNumber === activeDay);
+    const categories = BUDGET_CATEGORIES.map(([key, label]) => {
+      const amounts = dayPlans.flatMap(day => day?.[key] == null ? [] : [day[key]]);
       return {
         key, label,
-        planned: wholeTripBudget ? allocation ?? null : null,
-        estimate: items.reduce((sum, item) => sum + (item.cost ?? 0), 0),
-        unknown: items.filter(item => item.cost == null).length,
+        planned: amounts.length ? amounts.reduce((sum, amount) => sum + amount, 0) : null,
         spent: scopeLogs.filter(log => log.category === key).reduce((sum, log) => sum + log.amount, 0),
       };
     });
+    const dayTotals = dayPlans.flatMap(day => {
+      if (day?.total != null) return [day.total];
+      const amounts = BUDGET_CATEGORIES.flatMap(([key]) => day?.[key] == null ? [] : [day[key]]);
+      return amounts.length ? [amounts.reduce((sum, amount) => sum + amount, 0)] : [];
+    });
     return {
       categories,
-      planned: wholeTripBudget ? totalBudget ?? null : null,
-      estimate: categories.reduce((sum, category) => sum + category.estimate, 0),
+      planned: dayTotals.length ? dayTotals.reduce((sum, amount) => sum + amount, 0) : null,
       spent: categories.reduce((sum, category) => sum + category.spent, 0),
-      unknown: categories.reduce((sum, category) => sum + category.unknown, 0),
     };
-  }, [activeDay, budgetBreakdown, currentDayEvents, events, expenseLogs, totalBudget, wholeTripBudget]);
+  }, [activeDay, budgetBreakdown?.planned_by_day, expenseLogs, wholeTripBudget]);
+
+  const openPlannedBudget = () => {
+    const saved = budgetBreakdown?.planned_by_day?.[activeDay];
+    setPlannedBudgetDraft(Object.fromEntries(PLANNED_BUDGET_FIELDS.map(([key]) => [key, String(saved?.[key] ?? '')])));
+    setPlannedBudgetError('');
+  };
+
+  const savePlannedBudget = async () => {
+    if (canEditBudget === false || !tripId || !plannedBudgetDraft || savingPlannedBudget) return;
+    const amounts: PlannedDayBudget = {};
+    for (const [key, label] of PLANNED_BUDGET_FIELDS) {
+      const value = plannedBudgetDraft[key]?.trim();
+      if (!value) continue;
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+        setPlannedBudgetError('Nhập số tiền VND nguyên, từ 0 trở lên cho mục ' + label + '.');
+        return;
+      }
+      amounts[key] = Number(value);
+    }
+
+    setSavingPlannedBudget(true);
+    setPlannedBudgetError('');
+    try {
+      await api.put('/trips/' + tripId + '/planned-budget/' + activeDay, amounts);
+      await onTripDataChanged?.();
+      setPlannedBudgetDraft(null);
+    } catch (err: any) {
+      setPlannedBudgetError(err.response?.data?.error || 'Chưa lưu được ngân sách dự định. Hãy thử lại.');
+    } finally {
+      setSavingPlannedBudget(false);
+    }
+  };
 
   // Tổng tiền thực tế đã dùng từ 5 hạng mục
   const totalActual = useMemo(() => {
@@ -1008,6 +1053,7 @@ export default function GoogleCalendarWorkspace({
     defaultCategory?: 'dining' | 'cafe' | 'hotel' | 'attraction' | 'other'
   ) => {
     if (canEditBudget === false) return;
+    setDeleteExpenseError('');
     const targetDay = day || activeDay;
     setSelectedExpenseDay(targetDay);
     setEditingLogId(null);
@@ -1051,6 +1097,7 @@ export default function GoogleCalendarWorkspace({
   // Mở modal sửa một bản ghi chi tiêu đã có (thích sửa lúc nào cũng được!)
   const openEditExpenseLog = (log: ExpenseLogItem) => {
     if (canEditBudget === false) return;
+    setDeleteExpenseError('');
     setExpenseForActivity(Boolean(log.placeId && log.placeId !== 'custom'));
     setEditingLogId(log.id);
     setSelectedExpenseDay(log.dayNumber || 1);
@@ -1110,7 +1157,7 @@ export default function GoogleCalendarWorkspace({
 
   // Lưu chi tiêu (thêm mới hoặc cập nhật bản ghi đang sửa)
   const handleSaveExpense = () => {
-    if (canEditBudget === false) return;
+    if (canEditBudget === false || deletingExpenseId) return;
     const num = parseCurrencyInput(expenseAmountInput);
     if (num <= 0) {
       showToast('Vui lòng nhập số tiền chi tiêu hợp lệ (> 0đ)', 3000);
@@ -1224,23 +1271,16 @@ export default function GoogleCalendarWorkspace({
           place_id: selectedPlaceId !== 'custom' ? selectedPlaceId : null,
         };
 
-        api.post(`/trips/${tripId}/expenses`, payload)
-          .then((res: any) => {
-            const serverLog = res?.data;
-            if (serverLog?.id) {
-              setExpenseLogs((prev) => prev.map((l) => (l.id === tempId ? { ...l, id: String(serverLog.id) } : l)));
-            }
+        const path = '/trips/' + tripId + '/expenses';
+        const request = api.post(path, payload)
+          .catch(() => api.post(path, payload))
+          .then(({ data }) => {
+            const saved = normalizeExpenseLogItem(data);
+            setExpenseLogs(prev => prev.map(log => log.id === tempId ? saved : log));
           })
-          .catch(() => {
-            api.post(`/trips/${tripId}/expenses`, payload)
-              .then((res: any) => {
-                const serverLog = res?.data;
-                if (serverLog?.id) {
-                  setExpenseLogs((prev) => prev.map((l) => (l.id === tempId ? { ...l, id: String(serverLog.id) } : l)));
-                }
-              })
-              .catch(() => {});
-          });
+          .catch(() => {})
+          .finally(() => pendingExpenseCreates.current.delete(tempId));
+        pendingExpenseCreates.current.set(tempId, request);
       }
     }
 
@@ -1248,22 +1288,29 @@ export default function GoogleCalendarWorkspace({
     setEditingLogId(null);
   };
 
-  // Hàm xóa một bản ghi chi tiêu khi phát hiện ghi sai
-  const handleDeleteLog = (logId: string) => {
-    if (canEditBudget === false) return;
-    const target = expenseLogs.find((l) => l.id === logId);
+  const handleDeleteLog = async (logId: string) => {
+    if (canEditBudget === false || deletingExpenseId) return;
+    const target = expenseLogs.find(log => log.id === logId);
     if (!target) return;
-
-    // 1. CẬP NHẬT OPTIMISTIC STATE XÓA NGAY LẬP TỨC
-    setExpenseLogs((prev) => prev.filter((l) => l.id !== logId));
-    showToast(`✓ Đã xóa ghi chép "${target.placeName}" và hoàn lại ${(target.amount / 1000).toLocaleString('vi-VN')}k!`, 3500);
-
-    // 2. Broadcast realtime
-    broadcastExpenseChange('delete', undefined, logId);
-
-    // 3. API xóa trên database
-    if (tripId && isDetailPage) {
-      api.delete(`/trips/${tripId}/expenses/${logId}`).catch(() => {});
+    setDeletingExpenseId(logId);
+    setDeleteExpenseError('');
+    try {
+      if (tripId && isDetailPage) {
+        await pendingExpenseCreates.current.get(logId);
+        await api.delete('/trips/' + tripId + '/expenses/' + logId);
+      } else {
+        broadcastExpenseChange('delete', undefined, logId);
+      }
+      setExpenseLogs(prev => prev.filter(log => log.id !== logId));
+      if (editingLogId === logId) {
+        setExpenseModalOpen(false);
+        setEditingLogId(null);
+      }
+      showToast('Đã xóa khoản chi ' + target.placeName + '.', 3000);
+    } catch (err: any) {
+      setDeleteExpenseError(err.response?.data?.error || 'Chưa xóa được khoản chi. Hãy thử lại.');
+    } finally {
+      setDeletingExpenseId(null);
     }
   };
 
@@ -1626,6 +1673,19 @@ export default function GoogleCalendarWorkspace({
       timestamp: Date.now(),
     });
     onUserAction?.(`đã xóa "${ev.title}"`, 'delete_item', ev.title, ev.id);
+  };
+
+  const deleteCalendarActivity = (event: CalendarEventItem) => {
+    if (readOnly || getLockUser(event)) return;
+    const nextEvents = eventsRef.current.filter(item => item.id !== event.id);
+    if (nextEvents.length === eventsRef.current.length) return;
+    setEvents(nextEvents);
+    eventsRef.current = nextEvents;
+    if (eventsChangeDebouncerRef.current) clearTimeout(eventsChangeDebouncerRef.current);
+    eventsChangeDebouncerRef.current = null;
+    onEventsChange?.(nextEvents);
+    onEventDelta?.({ type: 'delete_event', eventId: event.id, placeId: event.placeId, timestamp: Date.now() });
+    onUserAction?.('đã xóa hoạt động', 'delete_item', event.title, event.id);
   };
 
   // Thêm nhanh địa điểm từ giỏ chờ vào ngày được chọn
@@ -2121,10 +2181,24 @@ export default function GoogleCalendarWorkspace({
     notifyChanges(nextEvents, standbyList);
   };
 
-  const handleAddDay = () => {
+  const handleAddDay = async () => {
+    if (readOnly || addingDay) return;
     const nextCount = daysCount + 1;
-    setDaysCount(nextCount);
-    setActiveDay(nextCount);
+    setAddingDay(true);
+    try {
+      if (isDetailPage && tripId) {
+        await api.put('/trips/' + tripId + '/calendar-days/' + nextCount);
+        await onTripDataChanged?.();
+      }
+      setDaysCount(current => Math.max(current, nextCount));
+      setActiveDay(nextCount);
+      setWholeTripBudget(false);
+    } catch (err: any) {
+      await onTripDataChanged?.();
+      showToast(err.response?.data?.error || 'Chưa thêm được ngày. Hãy thử lại.', 3000);
+    } finally {
+      setAddingDay(false);
+    }
   };
 
   // Mở toàn bộ lộ trình ngày trên Google Maps (Mobile Native)
@@ -2649,9 +2723,11 @@ export default function GoogleCalendarWorkspace({
             );
           })}
 
-          {!isDetailPage && !readOnly && (
+          {!readOnly && (
             <Pressable
               testID="btn-add-day-workspace"
+              accessibilityRole="button"
+              disabled={addingDay}
               onPress={handleAddDay}
               style={{
                 flexDirection: 'row',
@@ -2668,7 +2744,7 @@ export default function GoogleCalendarWorkspace({
               }}
             >
               <Plus size={12} color="#1A73E8" />
-              <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>Thêm ngày</Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>{addingDay ? 'Đang thêm…' : 'Thêm ngày'}</Text>
             </Pressable>
           )}
         </ScrollView>
@@ -2690,13 +2766,19 @@ export default function GoogleCalendarWorkspace({
               </Pressable>
             </View>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {!wholeTripBudget && budgetView.key === 'planned' && canEditBudget !== false && (
+                <Pressable accessibilityRole="button" onPress={openPlannedBudget}
+                  style={{ padding: 7, borderRadius: 8, backgroundColor: WEB_THEME.accent }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Nhập dự định</Text>
+                </Pressable>
+              )}
               {canEditBudget !== false && (
                 <Pressable testID="btn-record-expense-header" accessibilityRole="button" onPress={() => openAddExpenseModal(activeDay)}
                   style={{ padding: 7, borderRadius: 8, backgroundColor: '#137333' }}>
                   <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>+ Ghi chi tiêu</Text>
                 </Pressable>
               )}
-              <Pressable testID="btn-open-expense-logs-header" accessibilityRole="button" onPress={() => setShowExpenseLogModal(true)}
+              <Pressable testID="btn-open-expense-logs-header" accessibilityRole="button" onPress={() => { setDeleteExpenseError(''); setShowExpenseLogModal(true); }}
                 style={{ padding: 7, borderRadius: 8, backgroundColor: '#FFFFFF' }}>
                 <Text style={{ color: '#0F4C5C', fontSize: 12, fontWeight: '700' }}>Nhật ký ({expenseLogs.length})</Text>
               </Pressable>
@@ -2715,8 +2797,8 @@ export default function GoogleCalendarWorkspace({
           )}
           <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
             {[{ key: 'total', label: 'Tổng', ...budgetSummary }, ...budgetSummary.categories].map(row => {
-              const planned = wholeTripBudget ? row.planned : row.unknown && !row.estimate ? null : row.estimate;
-              const remaining = planned !== null && (wholeTripBudget || row.unknown === 0) ? planned - row.spent : null;
+              const planned = row.planned;
+              const remaining = planned !== null ? planned - row.spent : null;
               const amount = budgetView.key === 'spent' ? row.spent : budgetView.key === 'remaining' ? remaining : planned;
               return (
                 <View key={row.key} testID={'budget-category-' + row.key} style={{ minWidth: 136, padding: 10, borderRadius: 8, backgroundColor: '#FFFFFF', gap: 4 }}>
@@ -2724,9 +2806,6 @@ export default function GoogleCalendarWorkspace({
                   <Text style={{ fontSize: 17, fontWeight: '800', color: amount !== null && amount < 0 ? '#B91C1C' : '#0F4C5C' }}>
                     {amount === null ? '—' : formatPlaceCost(amount)}
                   </Text>
-                  {!wholeTripBudget && budgetView.key !== 'spent' && row.unknown > 0 && (
-                    <Text style={{ fontSize: 11, color: '#5F6368' }}>Thiếu giá {row.unknown} điểm</Text>
-                  )}
                 </View>
               );
             })}
@@ -3444,7 +3523,7 @@ export default function GoogleCalendarWorkspace({
                 {currentDayEvents.length === 0 && <Text style={{ paddingVertical: 12, color: '#5F6368' }}>Ngày này chưa có hoạt động.</Text>}
                 {currentDayEvents.map(event => {
                   const colors = CATEGORY_COLORS[event.category] || CATEGORY_COLORS.default;
-                  const canOpen = (!readOnly && isUserPro && !getLockUser(event)) || canEditBudget !== false;
+                  const canOpen = (!readOnly && !getLockUser(event)) || canEditBudget !== false;
                   return (
                     <View key={event.id} style={{ minHeight: 60, paddingLeft: 12, paddingRight: 6, paddingVertical: 6,
                       flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 8,
@@ -3522,7 +3601,7 @@ export default function GoogleCalendarWorkspace({
                     const lockName = lockUserId && (onlineMembersRef.current?.find((member) => member.user_id === lockUserId)?.display_name || 'Thành viên');
                     const canMove = !readOnly && isUserPro && !lockUserId;
                     const canTouchDrag = canMove && !isDesktop && height >= 44 && laneCount < 3;
-                    const canOpenActions = canMove || (canEditBudget !== false && height < 58);
+                    const canOpenActions = (!readOnly && !lockUserId) || (canEditBudget !== false && height < 58);
                     const showMoveLabel = canMove && laneCount < (isDesktop ? 3 : 2) && height >= 24;
                     const expense = eventExpenseMap[event.id];
                     const highlighted = highlightedEventId === event.id;
@@ -3572,12 +3651,12 @@ export default function GoogleCalendarWorkspace({
                           {height >= 58 && canEditBudget !== false && (
                             <Pressable
                               accessibilityRole="button"
-                              testID={(expense?.total ? 'btn-edit-expense-ev-' : 'btn-record-expense-ev-') + event.id}
-                              onPress={() => expense?.total ? openEditExpenseLog(expense.logs[0]) : openAddExpenseModal(event.dayNumber, event.id)}
+                              testID={(expense ? 'btn-edit-expense-ev-' : 'btn-record-expense-ev-') + event.id}
+                              onPress={() => expense ? openEditExpenseLog(expense.logs[0]) : openAddExpenseModal(event.dayNumber, event.id)}
                               style={{ alignSelf: 'flex-start', paddingVertical: 3 }}
                             >
                               <Text numberOfLines={1} style={{ color: '#1A73E8', fontWeight: '700', fontSize: 10 + textOffset }}>
-                                {expense?.total ? 'Đã chi ' + expense.total.toLocaleString('vi-VN') + 'đ' : '+ Ghi tiền'}
+                                {expense ? 'Đã chi ' + expense.total.toLocaleString('vi-VN') + 'đ' : '+ Ghi tiền'}
                               </Text>
                             </Pressable>
                           )}
@@ -3585,14 +3664,14 @@ export default function GoogleCalendarWorkspace({
                         {canOpenActions && (
                           <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={(canMove ? 'Đổi giờ ' : 'Chi tiêu ') + event.title}
+                            accessibilityLabel={(canMove ? 'Đổi giờ ' : 'Mở tùy chọn ') + event.title}
                             testID={'btn-pick-hour-' + event.id}
                             onPress={() => openMoveDialog(event)}
                             hitSlop={height < 20 ? { top: 3, bottom: 3, left: 2, right: 2 } : undefined}
                             style={{ position: 'absolute', top: 0, right: canTouchDrag ? 49 : 5, height: Math.min(isDesktop ? 20 : 36, height),
                               paddingHorizontal: 3, backgroundColor: colors.bg, flexDirection: 'row', alignItems: 'center', gap: 2 }}
                           >
-                            {canMove ? <Clock size={12} color={colors.text} /> : <DollarSign size={12} color={colors.text} />}
+                            {canMove ? <Clock size={12} color={colors.text} /> : <Ellipsis size={12} color={colors.text} />}
                             {showMoveLabel && (
                               <Text style={{ color: colors.text, fontSize: 10 + textOffset, fontWeight: '800' }}>Đổi giờ</Text>
                             )}
@@ -4146,6 +4225,7 @@ export default function GoogleCalendarWorkspace({
               transparent={true}
               animationType="fade"
               onRequestClose={() => {
+                if (deletingExpenseId) return;
                 setExpenseModalOpen(false);
                 setEditingLogId(null);
               }}
@@ -4198,6 +4278,7 @@ export default function GoogleCalendarWorkspace({
                     </View>
                     <Pressable
                       testID="btn-close-expense-modal"
+                      disabled={Boolean(deletingExpenseId)}
                       onPress={() => {
                         setExpenseModalOpen(false);
                         setEditingLogId(null);
@@ -4578,6 +4659,9 @@ export default function GoogleCalendarWorkspace({
                     </View>
                   </ScrollView>
 
+                  {deleteExpenseError ? (
+                    <Text accessibilityRole="alert" style={{ paddingHorizontal: 16, color: '#B3261E' }}>{deleteExpenseError}</Text>
+                  ) : null}
                   {/* Footer Modal: Luôn cố định vững chắc ở chân modal */}
                   <View
                     style={{
@@ -4592,7 +4676,17 @@ export default function GoogleCalendarWorkspace({
                       backgroundColor: '#FAFAFA',
                     }}
                   >
+                    {editingLogId && canEditBudget !== false && (
+                      <Pressable accessibilityRole="button" testID="btn-delete-expense-modal"
+                        disabled={Boolean(deletingExpenseId)} onPress={() => handleDeleteLog(editingLogId)}
+                        style={{ paddingVertical: 11, paddingHorizontal: 8 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: '#B3261E' }}>
+                          {deletingExpenseId ? 'Đang xóa…' : 'Xóa chi tiêu'}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
+                      disabled={Boolean(deletingExpenseId)}
                       onPress={() => {
                         setExpenseModalOpen(false);
                         setEditingLogId(null);
@@ -4610,6 +4704,7 @@ export default function GoogleCalendarWorkspace({
                     </Pressable>
                     <Pressable
                       testID="btn-confirm-save-expense"
+                      disabled={Boolean(deletingExpenseId)}
                       onPress={handleSaveExpense}
                       style={{
                         flex: 2,
@@ -4904,6 +4999,7 @@ export default function GoogleCalendarWorkspace({
                                   {canEditBudget !== false && (
                                     <Pressable
                                       testID={`btn-delete-log-${log.id}`}
+                                      disabled={Boolean(deletingExpenseId)}
                                       onPress={() => handleDeleteLog(log.id)}
                                       style={{
                                         padding: 6,
@@ -4924,6 +5020,9 @@ export default function GoogleCalendarWorkspace({
                     })()}
                   </ScrollView>
 
+                  {deleteExpenseError ? (
+                    <Text accessibilityRole="alert" style={{ color: '#B3261E' }}>{deleteExpenseError}</Text>
+                  ) : null}
                   <Pressable
                     onPress={() => setShowExpenseLogModal(false)}
                     style={{
@@ -4942,6 +5041,40 @@ export default function GoogleCalendarWorkspace({
           </View>
         </View>
       </View>
+
+      {plannedBudgetDraft && (
+        <Modal transparent animationType="fade" onRequestClose={() => !savingPlannedBudget && setPlannedBudgetDraft(null)}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+            <View style={{ width: '100%', maxWidth: 420, maxHeight: '95%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, gap: 12 }}>
+              <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F4C5C' }}>Ngân sách dự định · Ngày {activeDay}</Text>
+              <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }}>
+                {PLANNED_BUDGET_FIELDS.map(([key, label]) => (
+                  <View key={key} style={{ gap: 4 }}>
+                    <Text style={{ fontWeight: '700', color: '#202124' }}>{label} (VND)</Text>
+                    <TextInput accessibilityLabel={label + ' (VND)'} keyboardType="number-pad"
+                      placeholder={key === 'total' ? 'Để trống để tự cộng các hạng mục' : 'Chưa nhập'}
+                      placeholderTextColor="#5F6368" editable={!savingPlannedBudget}
+                      value={plannedBudgetDraft[key] ?? ''}
+                      onChangeText={value => setPlannedBudgetDraft(draft => draft && { ...draft, [key]: value })}
+                      style={{ minHeight: 42, paddingHorizontal: 10, borderWidth: 1, borderColor: '#DADCE0', borderRadius: 8, color: '#202124' }} />
+                  </View>
+                ))}
+              </ScrollView>
+              {plannedBudgetError ? <Text accessibilityRole="alert" style={{ color: '#B3261E' }}>{plannedBudgetError}</Text> : null}
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+                <Pressable accessibilityRole="button" disabled={savingPlannedBudget} onPress={() => setPlannedBudgetDraft(null)} style={{ padding: 10 }}>
+                  <Text style={{ fontWeight: '700', color: '#3C4043' }}>Hủy</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" disabled={savingPlannedBudget} onPress={savePlannedBudget}
+                  style={{ padding: 10, borderRadius: 8, backgroundColor: WEB_THEME.accent }}>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{savingPlannedBudget ? 'Đang lưu…' : 'Lưu dự định'}</Text>
+                </Pressable>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
 
       {addActivitySlot && (
         <Modal transparent animationType="fade" onRequestClose={() => setAddActivitySlot(null)}>
@@ -4996,10 +5129,27 @@ export default function GoogleCalendarWorkspace({
       )}
 
       {movingEvent && (
-        <Modal transparent animationType="fade" onRequestClose={() => setMovingEvent(null)}>
+        <Modal transparent animationType="fade" onRequestClose={() => {
+          if (confirmDeleteActivity) setConfirmDeleteActivity(false);
+          else setMovingEvent(null);
+        }}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: isDesktop ? 'center' : 'flex-end', alignItems: 'center' }}>
-            <View style={{ width: '100%', maxWidth: 420, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 14 }}>
+            {confirmDeleteActivity ? (
+              <ConfirmModal
+                visible
+                title="Xóa hoạt động?"
+                message={'Xóa “' + movingEvent.title + '” khỏi lịch? Khoản chi đã ghi vẫn nằm trong nhật ký.'}
+                confirmText="Xóa hoạt động"
+                isDestructive
+                onCancel={() => setConfirmDeleteActivity(false)}
+                onConfirm={() => {
+                  deleteCalendarActivity(movingEvent);
+                  setConfirmDeleteActivity(false);
+                  setMovingEvent(null);
+                }}
+              />
+            ) : <View style={{ width: '100%', maxWidth: 420, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 14 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 16, fontWeight: '800', color: '#1B2420' }} numberOfLines={2}>{movingEvent.title}</Text>
@@ -5077,6 +5227,11 @@ export default function GoogleCalendarWorkspace({
                     <Text style={{ color: '#B45309', fontSize: 12, fontWeight: '700' }}>Về giỏ</Text>
                   </Pressable>
                 )}
+                {!readOnly && !getLockUser(movingEvent) && (
+                  <Pressable accessibilityRole="button" onPress={() => setConfirmDeleteActivity(true)}>
+                    <Text style={{ color: '#B3261E', fontSize: 12, fontWeight: '700' }}>Xóa hoạt động</Text>
+                  </Pressable>
+                )}
                 {canEditBudget !== false && (
                   <Pressable accessibilityRole="button" onPress={() => {
                     const log = eventExpenseMap[movingEvent.id]?.logs[0];
@@ -5085,12 +5240,12 @@ export default function GoogleCalendarWorkspace({
                     else openAddExpenseModal(movingEvent.dayNumber, movingEvent.id);
                   }}>
                     <Text style={{ color: '#1A73E8', fontSize: 12, fontWeight: '700' }}>
-                      {eventExpenseMap[movingEvent.id]?.total ? 'Sửa chi tiêu' : '+ Ghi tiền'}
+                      {eventExpenseMap[movingEvent.id] ? 'Sửa chi tiêu' : '+ Ghi tiền'}
                     </Text>
                   </Pressable>
                 )}
               </View>
-            </View>
+            </View>}
           </KeyboardAvoidingView>
         </Modal>
       )}

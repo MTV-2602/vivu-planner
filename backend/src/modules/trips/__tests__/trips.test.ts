@@ -44,6 +44,7 @@ import {
   buildTripChatBudget,
   calculateActualExpenses,
   normalizeExpenseCategory,
+  mergeDailyPlannedBudget,
   sanitizeBudgetBreakdown,
   ExpenseLogItem
 } from '../trips.router';
@@ -404,6 +405,24 @@ describe('Trip & Quota Business Rules', () => {
     assert.equal(result.actualByCategory.attraction, 1500000);
     assert.deepEqual(result.actualByDay, { 1: 1500000, 2: 2000000 });
     assert.equal(buildTripChatBudget(undefined, undefined).remainingAfterActual, null);
+  });
+
+  it('saves and clears one day of planned VND without overwriting expenses or other days', () => {
+    const raw = { food: 900000, expense_logs: [{ id: 'log-1' }], planned_by_day: { 1: { dining: 200000 } } };
+    const added = mergeDailyPlannedBudget(raw, 2, { dining: 150000, cafe: 0 });
+    assert.deepEqual(added, { ...raw, planned_by_day: { 1: { dining: 200000 }, 2: { dining: 150000, cafe: 0 } } });
+    assert.deepEqual(sanitizeBudgetBreakdown(added, []).planned_by_day, added?.planned_by_day);
+    assert.deepEqual(mergeDailyPlannedBudget(added, 2, {}), raw);
+    assert.deepEqual(mergeDailyPlannedBudget({}, 1, { dining: 10 }), { planned_by_day: { 1: { dining: 10 } } });
+    assert.deepEqual(mergeDailyPlannedBudget(raw, 2, { total: 500000 }), {
+      ...raw, planned_by_day: { 1: { dining: 200000 }, 2: { total: 500000 } },
+    });
+    assert.deepEqual(mergeDailyPlannedBudget(raw, 1, { total: 0, dining: 200000 })?.planned_by_day, {
+      1: { total: 0, dining: 200000 },
+    });
+    for (const invalid of [null, [], { food: 1 }, { dining: '100' }, { hotel: -1 }, { other: 1.5 }, { total: -1 }]) {
+      assert.equal(mergeDailyPlannedBudget(raw, 2, invalid), null);
+    }
   });
 
   it('DEV-BE: should format budget_breakdown according to required schema specification', () => {

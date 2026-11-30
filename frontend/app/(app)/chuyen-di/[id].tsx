@@ -900,13 +900,18 @@ export default function TripDetail() {
 
     const candidatePool = ((trip?.preferences?.candidate_pool as any[]) || []).map(place => place.id ? withoutLegacyGeneratedPrice(place) : place);
     const existingTitles = new Set(calendarEvents.map((e) => (e.title || '').toLowerCase().trim()));
+    const removed = trip?.preferences?.deleted_calendar_titles;
+    const removedTitles = new Set<string>(Array.isArray(removed)
+      ? removed.filter((title): title is string => typeof title === 'string').map(title => title.toLowerCase().trim())
+      : []);
 
     let baseList: StandbyPlaceItem[] = [];
     if (Array.isArray(candidatePool) && candidatePool.length > 0) {
       baseList = candidatePool
-        .filter((p) =>
-          !existingTitles.has((p.name || '').toLowerCase().trim())
-        )
+        .filter((p) => {
+          const title = (p.name || '').toLowerCase().trim();
+          return !existingTitles.has(title) && !removedTitles.has(title);
+        })
         .map((p) => ({
           id: p.id || String(Math.random()),
           name: p.name,
@@ -1648,6 +1653,7 @@ export default function TripDetail() {
               travelerCount={trip.traveler_count}
               totalBudget={trip.budget_total}
               budgetBreakdown={trip.budget_breakdown}
+              onTripDataChanged={refetch}
               daysCount={sortedDays.length}
               initialEvents={calendarEvents}
               standbyPlaces={standbySuggestions}
