@@ -612,12 +612,11 @@ export default function TripDetail() {
   }, [tripSend, user?.id, id]);
 
   useEffect(() => {
-    if (trip?.days?.length && !activeTabId) {
-      const sorted = [...trip.days].sort((a, b) => a.day_number - b.day_number);
-      setActiveTabId(sorted[0].id);
-      setDisruptionDayId(sorted[0].id);
-    }
-  }, [trip]);
+    if (!trip?.days?.length) return;
+    const sorted = [...trip.days].sort((a, b) => a.day_number - b.day_number);
+    setActiveTabId(current => sorted.some(day => day.id === current) ? current : sorted[0].id);
+    setDisruptionDayId(current => sorted.some(day => day.id === current) ? current : sorted[0].id);
+  }, [trip?.days]);
 
   const previewMutation = useMutation({
     mutationFn: async (payload: any) => {
@@ -1655,6 +1654,8 @@ export default function TripDetail() {
               budgetBreakdown={trip.budget_breakdown}
               onTripDataChanged={refetch}
               daysCount={sortedDays.length}
+              calendarDayIds={Object.fromEntries(sortedDays.map(day => [day.day_number, day.id]))}
+              calendarSaving={calendarSaving}
               initialEvents={calendarEvents}
               standbyPlaces={standbySuggestions}
               onEventDelta={handleEventDelta}
