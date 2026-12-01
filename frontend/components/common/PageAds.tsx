@@ -31,6 +31,7 @@ function AdCard({ ad, page, placement, width, onDismiss }: {
 }) {
   const top = placement === 'top';
   const href = adClickUrl(page, placement, ad.id);
+  const linkLabel = `Mở quảng cáo ${ad.title}`;
   const thumbnail = Math.min(width * 0.24, TOP_IMAGE_WIDTH[ad.size]);
   const content = (
     <View style={{ flexDirection: top ? 'row' : 'column', alignItems: top ? 'center' : 'stretch', paddingLeft: top ? 10 : 0 }}>
@@ -55,14 +56,17 @@ function AdCard({ ad, page, placement, width, onDismiss }: {
           <X size={16} color={WEB_THEME.primary} />
         </Pressable>
       </View>
-      {ad.can_click ? (
-        <Pressable accessibilityRole="link" accessibilityLabel={`Mở quảng cáo ${ad.title}`} onPress={() => {
-          if (Platform.OS === 'web') window.open(href, '_blank', 'noopener,noreferrer');
-          else void Linking.openURL(href).catch(() => {});
-        }}>
+      {!ad.can_click ? content : Platform.OS === 'web' ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" aria-label={linkLabel}
+          style={{ display: 'block', textDecoration: 'none' }}>
+          {content}
+        </a>
+      ) : (
+        <Pressable accessibilityRole="link" accessibilityLabel={linkLabel}
+          onPress={() => void Linking.openURL(href).catch(() => {})}>
           {content}
         </Pressable>
-      ) : content}
+      )}
     </View>
   );
 }
