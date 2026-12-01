@@ -12,6 +12,8 @@ interface ConfirmModalProps {
   iconColor?: string;
   onConfirm: () => void;
   onCancel: () => void;
+  secondaryAction?: { text: string; onPress: () => void };
+  busy?: boolean;
 }
 
 export default function ConfirmModal({
@@ -24,6 +26,8 @@ export default function ConfirmModal({
   iconColor,
   onConfirm,
   onCancel,
+  secondaryAction,
+  busy = false,
 }: ConfirmModalProps) {
   if (!visible) return null;
 
@@ -48,16 +52,26 @@ export default function ConfirmModal({
         <Text className="text-xs leading-relaxed mb-6" style={{ color: '#55655D', fontSize: 13 }}>
           {message}
         </Text>
-        <View className="flex-row justify-end gap-3">
+        <View className="flex-row justify-end gap-3" style={secondaryAction ? { flexWrap: 'wrap' } : undefined}>
           <Pressable 
+            accessibilityRole="button"
+            disabled={busy}
             onPress={onCancel}
             className="px-4 py-2.5 rounded-xl border border-brand-line/60"
             style={{ borderColor: 'rgba(27,36,32,0.14)', backgroundColor: 'rgba(27,36,32,0.03)' }}
           >
             <Text className="text-xs font-bold" style={{ color: '#55655D' }}>{cancelText}</Text>
           </Pressable>
+          {secondaryAction && (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={secondaryAction.onPress}
+              className="px-4 py-2.5 rounded-xl" style={{ backgroundColor: BRAND_COLORS.primary }}>
+              <Text className="text-xs font-bold text-white">{secondaryAction.text}</Text>
+            </Pressable>
+          )}
           <Pressable 
             testID="btn-confirm-action"
+            accessibilityRole="button"
+            disabled={busy}
             onPress={onConfirm}
             className="px-4 py-2.5 rounded-xl"
             style={{ backgroundColor: isDestructive ? BRAND_COLORS.danger : BRAND_COLORS.primary }}

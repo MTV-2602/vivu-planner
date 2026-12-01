@@ -3633,6 +3633,31 @@ router.put('/:id/calendar-days/:dayNumber', requireAuth, async (req: any, res: R
   }
 });
 
+router.delete('/:id/calendar-days/:dayId', requireAuth, async (req: any, res: Response) => {
+  const { id, dayId } = req.params;
+  const returnToCart = req.body?.returnToCart;
+  if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(dayId) || typeof returnToCart !== 'boolean') {
+    return res.status(400).json({ error: 'Ngày hoặc lựa chọn xử lý hoạt động không hợp lệ.' });
+  }
+
+  try {
+    const user = req.user!;
+    const isAdmin = Boolean(req.isAdmin || user.role === UserRole.ADMIN);
+    const { data: saved, error } = await supabaseAdmin.rpc('delete_trip_calendar_day', {
+      p_trip_id: id, p_actor_id: user.id, p_is_admin: isAdmin, p_day_id: dayId, p_return_to_cart: returnToCart,
+    });
+    if (error?.message === 'CALENDAR_FORBIDDEN') return res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa lịch trình.' });
+    if (error) throw error;
+    if (!saved) return res.status(409).json({ error: 'Ngày này đã bị xóa hoặc là ngày cuối cùng của chuyến đi.' });
+
+    await broadcastRealtime('trip:' + id, 'calendar_saved', { trip_id: id });
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.error('[Calendar Day] Delete failed:', err.message);
+    return res.status(500).json({ error: 'Chưa xóa được ngày khỏi chuyến đi.' });
+  }
+});
+
 router.patch('/:id/calendar-item', requireAuth, async (req: any, res: Response) => {
   const tripId = req.params.id;
   const delta = asObject(req.body);
@@ -4404,7 +4429,8 @@ router.put('/:id/expenses/:logId', requireAuth, async (req: any, res: Response) 
       category: category !== undefined ? normalizeExpenseCategory(category) : l.category,
       amount: amount !== undefined ? Math.max(0, Number(amount) || 0) : l.amount,
       note: note !== undefined ? String(note) : (l.note || ''),
-      day_number: day_number !== undefined ? Math.max(1, Number(day_number) || 1) : l.day_number,
+      day_number: day_number === undefined || (day_number === 0 && l.day_number === 0)
+        ? l.day_number : Math.max(1, Number(day_number) || 1),
       place_id: place_id !== undefined ? (place_id || null) : (l.place_id || null),
       updated_at: new Date().toISOString()
     } : l));

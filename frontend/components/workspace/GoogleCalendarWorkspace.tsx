@@ -222,7 +222,7 @@ export function normalizeExpenseLogItem(raw: any): ExpenseLogItem {
 
   return {
     id: String(raw.id),
-    dayNumber: Number(raw.dayNumber || raw.day_number || 1),
+    dayNumber: Number(raw.dayNumber ?? raw.day_number ?? 1),
     placeName: raw.placeName || raw.place_name || 'Chi phí',
     placeId: raw.placeId || raw.place_id || undefined,
     category,
@@ -296,6 +296,8 @@ export interface GoogleCalendarWorkspaceProps {
   };
   onTripDataChanged?: () => Promise<unknown>;
   daysCount?: number;
+  calendarDayIds?: Record<number, string>;
+  calendarSaving?: boolean;
   initialEvents?: CalendarEventItem[];
   standbyPlaces?: StandbyPlaceItem[];
   onEventsChange?: (events: CalendarEventItem[]) => void;
@@ -406,6 +408,8 @@ export default function GoogleCalendarWorkspace({
   budgetBreakdown,
   onTripDataChanged,
   daysCount: propDaysCount = 3,
+  calendarDayIds,
+  calendarSaving = false,
   initialEvents,
   standbyPlaces: propStandbyPlaces,
   onEventsChange,
@@ -455,6 +459,8 @@ export default function GoogleCalendarWorkspace({
   const [savingPlannedBudget, setSavingPlannedBudget] = useState(false);
   const [plannedBudgetError, setPlannedBudgetError] = useState('');
   const [addingDay, setAddingDay] = useState(false);
+  const [dayToDelete, setDayToDelete] = useState<{ day: number; id?: string } | null>(null);
+  const [deletingDay, setDeletingDay] = useState(false);
   const [confirmDeleteActivity, setConfirmDeleteActivity] = useState(false);
   const [calendarTextSize, setCalendarTextSize] = useState(1);
   const textOffset = isDetailPage ? CALENDAR_TEXT_SIZES[calendarTextSize].offset : 0;
@@ -534,6 +540,7 @@ export default function GoogleCalendarWorkspace({
   // Đồng bộ props
   useEffect(() => {
     setDaysCount(propDaysCount);
+    setActiveDay(current => Math.max(1, Math.min(current, propDaysCount)));
   }, [propDaysCount]);
 
   useEffect(() => {
@@ -1100,7 +1107,7 @@ export default function GoogleCalendarWorkspace({
     setDeleteExpenseError('');
     setExpenseForActivity(Boolean(log.placeId && log.placeId !== 'custom'));
     setEditingLogId(log.id);
-    setSelectedExpenseDay(log.dayNumber || 1);
+    setSelectedExpenseDay(log.dayNumber);
     setSelectedPlaceId(log.placeId || 'custom');
     setCustomPlaceName(log.placeName);
     setManualCategory(log.category);
@@ -1619,6 +1626,26 @@ export default function GoogleCalendarWorkspace({
     return newEvent;
   };
 
+  const toStandbyPlace = (ev: CalendarEventItem): StandbyPlaceItem => ({
+    id: ev.placeId || ev.id,
+    name: ev.title,
+    category: ev.category,
+    address: ev.address,
+    lat: ev.lat,
+    lng: ev.lng,
+    cost: ev.cost,
+    suggestedDuration: ev.durationMinutes,
+    partner_id: ev.partner_id,
+    is_partner: ev.is_partner,
+    is_pro_partner: ev.is_pro_partner,
+    pro_badge: ev.pro_badge,
+    i18n: ev.i18n,
+    location_verified: ev.location_verified,
+    coordinate_source: ev.coordinate_source,
+    opening_hours: ev.opening_hours,
+    original_price: ev.original_price,
+  });
+
   // Trả sự kiện từ lịch về giỏ chờ
   const removeEventToStandby = (eventId: string, immediate: boolean = false) => {
     if (readOnly) return;
@@ -1630,26 +1657,7 @@ export default function GoogleCalendarWorkspace({
     const ev = eventsRef.current.find((e) => e.id === eventId);
     if (!ev || getLockUser(ev)) return;
 
-    const returnItem: StandbyPlaceItem = {
-      id: ev.placeId || `p-${Date.now()}`,
-      name: ev.title,
-      category: ev.category,
-      address: ev.address,
-      lat: ev.lat,
-      lng: ev.lng,
-      cost: ev.cost,
-      suggestedDuration: ev.durationMinutes,
-      partner_id: ev.partner_id,
-      is_partner: ev.is_partner,
-      is_pro_partner: ev.is_pro_partner,
-      pro_badge: ev.pro_badge,
-      i18n: ev.i18n,
-      location_verified: ev.location_verified,
-      coordinate_source: ev.coordinate_source,
-      opening_hours: ev.opening_hours,
-      original_price: ev.original_price,
-    };
-
+    const returnItem = toStandbyPlace(ev);
     const nextEvents = eventsRef.current.filter((e) => e.id !== eventId);
     const nextStandby = [...standbyListRef.current, returnItem];
 
@@ -2164,25 +2172,49 @@ export default function GoogleCalendarWorkspace({
   }, [showToast, firstTimelineMinute, isDesktop]);
 
   // Quản lý số ngày
-  const handleRemoveDay = (dNum: number) => {
-    if (daysCount <= 1) return;
-    const dayEvs = events.filter((e) => e.dayNumber === dNum);
-    dayEvs.forEach((e) => removeEventToStandby(e.id));
+  const handleRemoveDay = async (returnToCart: boolean) => {
+    if (!dayToDelete || readOnly || deletingDay || calendarSaving || daysCount <= 1) return;
+    const { day, id } = dayToDelete;
+    const dayEvents = eventsRef.current.filter(event => event.dayNumber === day);
+    if ((isDetailPage && (!id || calendarDayIds?.[day] !== id)) || dayEvents.some(getLockUser)) {
+      setDayToDelete(null);
+      showToast('Ngày này vừa thay đổi hoặc có hoạt động đang được chỉnh sửa. Hãy thử lại.', 3000);
+      return;
+    }
 
-    const nextEvents = events
-      .filter((e) => e.dayNumber !== dNum)
-      .map((e) => (e.dayNumber > dNum ? { ...e, dayNumber: e.dayNumber - 1 } : e));
-
-    setEvents(nextEvents);
-    eventsRef.current = nextEvents;
-    debouncedEventsChange(nextEvents);
-    setDaysCount((prev) => prev - 1);
-    if (activeDay >= daysCount) setActiveDay(Math.max(1, daysCount - 1));
-    notifyChanges(nextEvents, standbyList);
+    setDeletingDay(true);
+    try {
+      if (isDetailPage && tripId && id) {
+        await api.delete(`/trips/${tripId}/calendar-days/${id}`, { data: { returnToCart } });
+        await onTripDataChanged?.();
+      } else if (!isDetailPage) {
+        const nextEvents = eventsRef.current.filter(event => event.dayNumber !== day)
+          .map(event => event.dayNumber > day ? { ...event, dayNumber: event.dayNumber - 1 } : event);
+        const nextStandby = returnToCart
+          ? [...new Map([...standbyListRef.current, ...dayEvents.map(toStandbyPlace)].map(place => [place.id, place])).values()]
+          : standbyListRef.current;
+        setEvents(nextEvents);
+        eventsRef.current = nextEvents;
+        debouncedEventsChange(nextEvents);
+        setStandbyList(nextStandby);
+        standbyListRef.current = nextStandby;
+        notifyChanges(nextEvents, nextStandby);
+        setDaysCount(daysCount - 1);
+        setActiveDay(current => Math.min(current, daysCount - 1));
+      }
+      setFilterLogDay('all');
+      showToast(`Đã xóa Ngày ${day}.`);
+    } catch (err: any) {
+      if (err.response?.status === 409) void onTripDataChanged?.();
+      showToast(err.response?.data?.error || 'Chưa xóa được ngày. Hãy thử lại.', 3000);
+    } finally {
+      setDayToDelete(null);
+      setDeletingDay(false);
+    }
   };
 
   const handleAddDay = async () => {
-    if (readOnly || addingDay) return;
+    if (readOnly || addingDay || deletingDay) return;
     const nextCount = daysCount + 1;
     setAddingDay(true);
     try {
@@ -2683,7 +2715,7 @@ export default function GoogleCalendarWorkspace({
                   borderStyle: isHoveredTab ? 'dashed' : 'solid',
                   borderColor: isHoveredTab || isActive ? WEB_THEME.accent : 'rgba(27,36,32,0.08)',
                   paddingLeft: 12,
-                  paddingRight: !isDetailPage && daysCount > 1 && !readOnly ? 6 : 12,
+                  paddingRight: 12,
                   paddingVertical: isDesktop ? 7 : 0,
                 }}
               >
@@ -2704,21 +2736,6 @@ export default function GoogleCalendarWorkspace({
                     Ngày {dNum} ({dayEvCount})
                   </Text>
                 </Pressable>
-
-                {!isDetailPage && daysCount > 1 && !readOnly && (
-                  <Pressable
-                    onPress={() => handleRemoveDay(dNum)}
-                    style={{
-                      marginLeft: 6,
-                      padding: 2,
-                      borderRadius: 4,
-                      backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
-                      cursor: 'pointer' as any,
-                    }}
-                  >
-                    <X size={11} color={isActive ? '#FFFFFF' : '#5F6368'} />
-                  </Pressable>
-                )}
               </View>
             );
           })}
@@ -2727,7 +2744,7 @@ export default function GoogleCalendarWorkspace({
             <Pressable
               testID="btn-add-day-workspace"
               accessibilityRole="button"
-              disabled={addingDay}
+              disabled={addingDay || deletingDay}
               onPress={handleAddDay}
               style={{
                 flexDirection: 'row',
@@ -2745,6 +2762,19 @@ export default function GoogleCalendarWorkspace({
             >
               <Plus size={12} color="#1A73E8" />
               <Text style={{ fontSize: 11, fontWeight: '700', color: '#1A73E8' }}>{addingDay ? 'Đang thêm…' : 'Thêm ngày'}</Text>
+            </Pressable>
+          )}
+          {!readOnly && !wholeTripBudget && daysCount > 1 && (!isDetailPage || (tripId && calendarDayIds?.[activeDay])) && (
+            <Pressable
+              testID="btn-delete-day-workspace"
+              accessibilityRole="button"
+              disabled={addingDay || deletingDay || calendarSaving}
+              onPress={() => setDayToDelete({ day: activeDay, id: calendarDayIds?.[activeDay] })}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: isDesktop ? undefined : 44,
+                paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#FCE8E6' }}
+            >
+              <Trash2 size={12} color="#B3261E" />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#B3261E' }}>Xóa ngày</Text>
             </Pressable>
           )}
         </ScrollView>
@@ -4300,12 +4330,14 @@ export default function GoogleCalendarWorkspace({
                     scrollEventThrottle={16}
                   >
                     {expenseForActivity ? (
-                      <Text style={{ color: '#5F6368', fontSize: 12 }}>{customPlaceName} · Ngày {selectedExpenseDay}</Text>
+                      <Text style={{ color: '#5F6368', fontSize: 12 }}>
+                        {customPlaceName} · {selectedExpenseDay === 0 ? 'Ngày đã xóa' : `Ngày ${selectedExpenseDay}`}
+                      </Text>
                     ) : <>
                     {/* BƯỚC 1: CLICK VÔ NGÀY NÀO */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
-                        📅 Bước 1: Chọn ngày diễn ra chi tiêu:
+                        {selectedExpenseDay === 0 ? 'Khoản chi thuộc ngày đã xóa. Bạn có thể chọn ngày khác.' : '📅 Bước 1: Chọn ngày diễn ra chi tiêu:'}
                       </Text>
                       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                         {Array.from({ length: daysCount }, (_, i) => i + 1).map((d) => {
@@ -4367,7 +4399,7 @@ export default function GoogleCalendarWorkspace({
                     {/* BƯỚC 2: CHỌN ĐỊA ĐIỂM CỦA NGÀY ĐÓ (GRID 2 CỘT GỌN GÀNG) */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: '800', color: '#1B2420' }}>
-                        📍 Bước 2: Chọn địa điểm trong Ngày {selectedExpenseDay}:
+                        {selectedExpenseDay === 0 ? '📍 Bước 2: Chọn địa điểm:' : `📍 Bước 2: Chọn địa điểm trong Ngày ${selectedExpenseDay}:`}
                       </Text>
                       {(() => {
                         const dayEvs = events.filter((e) => Number(e.dayNumber) === Number(selectedExpenseDay));
@@ -4916,7 +4948,7 @@ export default function GoogleCalendarWorkspace({
                                     }}
                                   >
                                     <Text style={{ fontSize: 9, fontWeight: '800', color: '#1A73E8' }}>
-                                      Ngày {log.dayNumber}
+                                      {log.dayNumber === 0 ? 'Ngày đã xóa' : `Ngày ${log.dayNumber}`}
                                     </Text>
                                   </View>
                                   <View
@@ -5041,6 +5073,25 @@ export default function GoogleCalendarWorkspace({
           </View>
         </View>
       </View>
+
+      {dayToDelete && (
+        <Modal transparent animationType="fade" onRequestClose={() => !deletingDay && setDayToDelete(null)}>
+          <View style={{ flex: 1 }} accessibilityViewIsModal>
+            <ConfirmModal
+              visible
+              title={`Xóa Ngày ${dayToDelete.day}?`}
+              message={'Chọn cách xử lý các hoạt động trong ngày. Các khoản đã chi vẫn nằm trong nhật ký.'
+                + (isUserPro ? '' : ' Cần Pro để mở Giỏ chờ.')}
+              confirmText={deletingDay ? 'Đang xóa…' : 'Bỏ hết hoạt động'}
+              isDestructive
+              busy={deletingDay || calendarSaving}
+              secondaryAction={{ text: 'Đưa tất cả về giỏ', onPress: () => handleRemoveDay(true) }}
+              onConfirm={() => handleRemoveDay(false)}
+              onCancel={() => setDayToDelete(null)}
+            />
+          </View>
+        </Modal>
+      )}
 
       {plannedBudgetDraft && (
         <Modal transparent animationType="fade" onRequestClose={() => !savingPlannedBudget && setPlannedBudgetDraft(null)}>
